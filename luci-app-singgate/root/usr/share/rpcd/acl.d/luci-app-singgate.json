@@ -1,0 +1,23 @@
+{
+	"luci-app-singgate": {
+		"description": "Grant access to SingGate",
+		"read": {
+			"cgi-io": [ "download" ],
+			"file": {
+				"/etc/singgate/config.json": [ "read" ],
+				"/usr/share/singgate/default-config.json": [ "read" ],
+				"/var/log/singgate/singgate.log": [ "read" ]
+			},
+			"ubus": {
+				"service": [ "list" ]
+			}
+		},
+		"write": {
+			"file": {
+				"/etc/singgate/config.json": [ "write" ],
+				"/tmp/singgate-check.json": [ "write" ],
+				"/etc/init.d/singgate": [ "exec" ]
+			}
+		}
+	}
+}
