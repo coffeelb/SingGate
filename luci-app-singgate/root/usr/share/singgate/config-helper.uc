@@ -129,18 +129,31 @@ function cmdPrepare(src, dst) {
 		fail('Remove log.output. SingGate manages its own log file.');
 
 	if (type(cfg.inbounds) != 'array')
-		fail('Configuration must define an inbounds array with a single tun inbound.');
+		fail('Configuration must define an inbounds array with a single tun or tproxy inbound.');
 
 	let tunCount = 0;
 	let tunInbound = null;
+	let tproxyCount = 0;
+	let tproxyInbound = null;
 	for (let ib in cfg.inbounds) {
-		if (type(ib) == 'object' && ib.type == 'tun') {
+		if (type(ib) != 'object')
+			continue;
+		if (ib.type == 'tun') {
 			tunCount++;
 			tunInbound = ib;
+		} else if (ib.type == 'tproxy') {
+			tproxyCount++;
+			tproxyInbound = ib;
 		}
 	}
-	if (tunCount != 1)
-		fail('Use a JSON configuration with a single tun inbound.');
+	if (!((tunCount == 1 && tproxyCount == 0) || (tproxyCount == 1 && tunCount == 0)))
+		fail('Use a JSON configuration with a single tun or tproxy inbound.');
+
+	if (tproxyInbound != null) {
+		const tp = tproxyInbound.listen_port;
+		if (type(tp) != 'int' || tp < 1 || tp > 65535)
+			fail('tproxy inbound must specify a valid listen_port (1-65535).');
+	}
 
 	const tunDev = getenv('TUN_DEVICE') || 'singgate0';
 	const coreMark = int(getenv('CORE_MARK') || '134217728');
@@ -148,9 +161,11 @@ function cmdPrepare(src, dst) {
 	const panelPort = int(getenv('PANEL_PORT') || '9091');
 	const panelSecret = getenv('PANEL_SECRET') || '';
 
-	tunInbound.interface_name = tunDev;
-	tunInbound.auto_route = false;
-	tunInbound.auto_redirect = false;
+	if (tunInbound != null) {
+		tunInbound.interface_name = tunDev;
+		tunInbound.auto_route = false;
+		tunInbound.auto_redirect = false;
+	}
 
 	if (type(cfg.route) != 'object')
 		cfg.route = {};
@@ -203,13 +218,22 @@ function validCidr6(s) {
 function cmdInspect(src) {
 	const cfg = loadConfig(src);
 	let dnsPort = 0;
+	let proxyMode = 'tun';
+	let tproxyPort = 0;
+	let tproxyIpv6 = 1;
 
 	if (type(cfg.inbounds) == 'array') {
 		for (let ib in cfg.inbounds) {
-			if (type(ib) == 'object' && ib.tag == 'dns-in' && type(ib.listen_port) == 'int') {
-				dnsPort = ib.listen_port;
-				break;
+			if (type(ib) != 'object')
+				continue;
+			if (ib.type == 'tproxy' && type(ib.listen_port) == 'int') {
+				proxyMode = 'tproxy';
+				tproxyPort = ib.listen_port;
+				if (type(ib.listen) == 'string' && match(ib.listen, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/))
+					tproxyIpv6 = 0;
 			}
+			if (ib.tag == 'dns-in' && type(ib.listen_port) == 'int')
+				dnsPort = ib.listen_port;
 		}
 		if (!dnsPort) {
 			for (let ib in cfg.inbounds) {
@@ -247,7 +271,8 @@ function cmdInspect(src) {
 		}
 	}
 
-	print(sprintf('DNS_PORT=%d\nFAKEIP4=%s\nFAKEIP6=%s\n', dnsPort, fake4, fake6));
+	print(sprintf('PROXY_MODE=%s\nTPROXY_PORT=%d\nTPROXY_IPV6=%d\nDNS_PORT=%d\nFAKEIP4=%s\nFAKEIP6=%s\n',
+		proxyMode, tproxyPort, tproxyIpv6, dnsPort, fake4, fake6));
 }
 
 function validIpOrCidr4(s) {

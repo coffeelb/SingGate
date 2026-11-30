@@ -6,13 +6,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_VERSION:=0.3.0
-PKG_RELEASE:=8
+PKG_RELEASE:=11
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
 
 LUCI_TITLE:=SingGate - minimal sing-box service control and JSON config editor
-LUCI_DEPENDS:=+luci-base +sing-box +kmod-tun +firewall4 +ca-bundle
+LUCI_DEPENDS:=+luci-base +sing-box +kmod-tun +kmod-nft-tproxy +firewall4 +ca-bundle
 LUCI_PKGARCH:=all
 
 include $(TOPDIR)/feeds/luci/luci.mk

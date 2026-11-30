@@ -1,1 +1,2 @@
 iifname "singgate0" meta l4proto tcp counter accept comment "singgate tunnel input"
+meta mark & 0x10000000 != 0 meta l4proto { tcp, udp } counter accept comment "singgate tproxy input"

@@ -143,6 +143,9 @@ valid_ipv4() {
 
 inspect_config() {
 	local out line key val
+	PROXY_MODE=tun
+	TPROXY_PORT=0
+	TPROXY_IPV6=1
 	DNS_PORT="$DNS_PORT_DEFAULT"
 	FAKEIP4=
 	FAKEIP6=
@@ -152,6 +155,20 @@ inspect_config() {
 		key="${line%%=*}"
 		val="${line#*=}"
 		case "$key" in
+			PROXY_MODE)
+				case "$val" in
+					tun|tproxy) PROXY_MODE="$val" ;;
+				esac
+				;;
+			TPROXY_PORT)
+				case "$val" in
+					''|*[!0-9]*) ;;
+					*) [ "$val" -ge 1 ] && [ "$val" -le 65535 ] && TPROXY_PORT="$val" ;;
+				esac
+				;;
+			TPROXY_IPV6)
+				[ "$val" = 0 ] && TPROXY_IPV6=0 || TPROXY_IPV6=1
+				;;
 			DNS_PORT)
 				case "$val" in
 					''|*[!0-9]*) ;;
@@ -264,6 +281,7 @@ clear_routing() {
 	for family in -4 -6; do
 		ip "$family" rule del pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" 2>/dev/null
 		ip "$family" route del default dev "$TUN_DEVICE" table "$ROUTE_TABLE" 2>/dev/null
+		ip "$family" route del local default dev lo table "$ROUTE_TABLE" 2>/dev/null
 	done
 	return 0
 }
@@ -273,14 +291,29 @@ dnsmasq_up() {
 	start_dnsmasq
 }
 
+tproxy_port_ready() {
+	local hex
+	hex="$(printf '%04X' "$1")"
+	cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v hex=":$hex" '$4 == "0A" && $2 ~ hex "$" { found = 1 } END { exit !found }' && return 0
+	cat /proc/net/udp /proc/net/udp6 2>/dev/null | awk -v hex=":$hex" '$4 == "07" && $2 ~ hex "$" { found = 1 } END { exit !found }'
+}
+
 post_up() {
-	local pid="$1" attempt=1
+	local pid="$1" attempt=1 PROXY_MODE TPROXY_PORT TPROXY_IPV6 DNS_PORT FAKEIP4 FAKEIP6
 	[ -n "$pid" ] || return 1
+	inspect_config "$CONFIG"
 	while [ "$attempt" -le 20 ]; do
 		kill -0 "$pid" 2>/dev/null || return 1
-		if grep -Eq "^iff:[[:space:]]+$TUN_DEVICE$" /proc/"$pid"/fdinfo/* 2>/dev/null &&
+		if [ "$PROXY_MODE" = tproxy ]; then
+			if [ "$TPROXY_PORT" -ge 1 ] && tproxy_port_ready "$TPROXY_PORT"; then
+				log_ports "sing-box PID $pid listening on TProxy port $TPROXY_PORT (mode: tproxy)."
+				install_routing "$pid" || return 1
+				/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
+				return 0
+			fi
+		elif grep -Eq "^iff:[[:space:]]+$TUN_DEVICE$" /proc/"$pid"/fdinfo/* 2>/dev/null &&
 			ip link show dev "$TUN_DEVICE" >/dev/null 2>&1; then
-			log_ports "sing-box PID $pid owns $TUN_DEVICE."
+			log_ports "sing-box PID $pid owns $TUN_DEVICE (mode: tun)."
 			install_routing "$pid" || return 1
 			/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
 			return 0
@@ -288,7 +321,11 @@ post_up() {
 		[ "$attempt" = 20 ] || sleep 1
 		attempt=$((attempt + 1))
 	done
-	log_ports "Timed out waiting for sing-box PID $pid to create $TUN_DEVICE."
+	if [ "$PROXY_MODE" = tproxy ]; then
+		log_ports "Timed out waiting for sing-box PID $pid to listen on TProxy port $TPROXY_PORT."
+	else
+		log_ports "Timed out waiting for sing-box PID $pid to create $TUN_DEVICE."
+	fi
 	return 1
 }
 
@@ -317,7 +354,7 @@ install_routing() (
 		fi
 	fi
 	local panel_enabled panel_port panel_secret quic_reject ipv6_support direct_dns quic_rule=
-	local DNS_PORT FAKEIP4 FAKEIP6 fakeip4= fakeip6= ip4_local_guard= ip6_local_guard=
+	local PROXY_MODE TPROXY_PORT TPROXY_IPV6 DNS_PORT FAKEIP4 FAKEIP6 fakeip4= fakeip6= ip4_local_guard= ip6_local_guard=
 	load_settings
 	inspect_config "$CONFIG"
 	fakeip4="$FAKEIP4"
@@ -344,14 +381,26 @@ install_routing() (
 			unselected_devs="${unselected_devs:+$unselected_devs, }\"$dev\""
 		done
 	fi
-	ip link show dev "$TUN_DEVICE" >/dev/null || return 1
-	if [ "$ipv6_support" != 1 ]; then
-		ipv6_reject='meta nfproto ipv6 reject'
-	elif ip -6 addr show dev "$TUN_DEVICE" scope global | grep -q 'inet6 '; then
-		families='-4 -6'
+	if [ "$PROXY_MODE" = tproxy ]; then
+		[ "$TPROXY_PORT" -ge 1 ] && [ "$TPROXY_PORT" -le 65535 ] || return 1
+		if [ "$ipv6_support" != 1 ]; then
+			ipv6_reject='meta nfproto ipv6 reject'
+		elif [ "$TPROXY_IPV6" = 1 ]; then
+			families='-4 -6'
+		else
+			ipv6_bypass='meta nfproto ipv6 return'
+			log_ports "IPv6 support is enabled, but tproxy inbound listens on IPv4 only (use \"::\" in config.json). Bypassing IPv6."
+		fi
 	else
-		ipv6_bypass='meta nfproto ipv6 return'
-		log_ports "IPv6 support is enabled, but $TUN_DEVICE has no global IPv6 address (check tun address in config.json). Bypassing IPv6."
+		ip link show dev "$TUN_DEVICE" >/dev/null || return 1
+		if [ "$ipv6_support" != 1 ]; then
+			ipv6_reject='meta nfproto ipv6 reject'
+		elif ip -6 addr show dev "$TUN_DEVICE" scope global | grep -q 'inet6 '; then
+			families='-4 -6'
+		else
+			ipv6_bypass='meta nfproto ipv6 return'
+			log_ports "IPv6 support is enabled, but $TUN_DEVICE has no global IPv6 address (check tun address in config.json). Bypassing IPv6."
+		fi
 	fi
 	[ "$quic_reject" != 1 ] || quic_rule='udp dport { 80, 443 } reject'
 	if [ -s "$CN_CACHE" ]; then
@@ -364,8 +413,13 @@ install_routing() (
 	clear_routing
 	trap 'clear_routing' EXIT
 	for family in $families; do
-		ip "$family" route add default dev "$TUN_DEVICE" table "$ROUTE_TABLE" &&
-			ip "$family" rule add pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" || return 1
+		if [ "$PROXY_MODE" = tproxy ]; then
+			ip "$family" route add local default dev lo table "$ROUTE_TABLE" &&
+				ip "$family" rule add pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" || return 1
+		else
+			ip "$family" route add default dev "$TUN_DEVICE" table "$ROUTE_TABLE" &&
+				ip "$family" rule add pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" || return 1
+		fi
 	done
 
 	# Match after destination NAT so forwarded ports and local addresses keep their routes.
@@ -377,7 +431,47 @@ install_routing() (
 				set cn6 { type ipv6_addr; flags interval; auto-merge; }
 		EOF
 		[ -z "$acl_sets" ] || printf '%s\n' "$acl_sets"
-		cat <<-EOF
+		if [ "$PROXY_MODE" = tproxy ]; then
+			cat <<-EOF
+				chain tproxy_do {
+					meta mark set meta mark | $TUN_MARK
+					meta nfproto ipv4 meta l4proto tcp tproxy ip to :$TPROXY_PORT accept
+					meta nfproto ipv4 meta l4proto udp tproxy ip to :$TPROXY_PORT accept
+			EOF
+			case " $families " in *' -6 '*)
+				printf '\t\tmeta nfproto ipv6 meta l4proto tcp tproxy ip6 to :%s accept\n' "$TPROXY_PORT"
+				printf '\t\tmeta nfproto ipv6 meta l4proto udp tproxy ip6 to :%s accept\n' "$TPROXY_PORT"
+				;;
+			esac
+			cat <<-EOF
+				}
+				chain bypass {
+					$ipv6_bypass
+					ct direction reply return
+					fib daddr type { local, broadcast, multicast, anycast } return
+					${ip4_local_guard}ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
+					${ip6_local_guard}ip6 daddr { ::/128, ::1, fc00::/7, fe80::/10, ff00::/8 } return
+					ip daddr @cn4 counter return
+					ip6 daddr @cn6 counter return
+					$ipv6_reject
+					$quic_rule
+					goto tproxy_do
+				}
+				chain bypass_out {
+					$ipv6_bypass
+					ct direction reply return
+					fib daddr type { local, broadcast, multicast, anycast } return
+					${ip4_local_guard}ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
+					${ip6_local_guard}ip6 daddr { ::/128, ::1, fc00::/7, fe80::/10, ff00::/8 } return
+					ip daddr @cn4 counter return
+					ip6 daddr @cn6 counter return
+					$ipv6_reject
+					$quic_rule
+					meta mark set meta mark | $TUN_MARK
+				}
+			EOF
+		else
+			cat <<-EOF
 				chain bypass {
 					$ipv6_bypass
 					ct direction reply return
@@ -390,6 +484,9 @@ install_routing() (
 					$quic_rule
 					meta mark set meta mark | $TUN_MARK
 				}
+			EOF
+		fi
+		cat <<-EOF
 				chain lan_proxy {
 		EOF
 		if [ -n "$fakeip4" ] || [ -n "$fakeip6" ]; then
@@ -404,6 +501,11 @@ install_routing() (
 				}
 				chain prerouting {
 					type filter hook prerouting priority -90; policy accept;
+		EOF
+		if [ "$PROXY_MODE" = tproxy ]; then
+			printf '\t\tiifname "lo" meta mark & %s != 0 meta l4proto { tcp, udp } goto tproxy_do\n' "$TUN_MARK"
+		fi
+		cat <<-EOF
 					ct status dnat return
 					iifname != { $lan_devs } return
 		EOF
@@ -482,15 +584,15 @@ install_routing() (
 					type route hook output priority mangle; policy accept;
 					meta mark & $CORE_MARK != 0 return
 					udp dport { 67, 547 } return
-					meta l4proto { tcp, udp } jump bypass
+					meta l4proto { tcp, udp } jump $([ "$PROXY_MODE" = tproxy ] && printf '%s' bypass_out || printf '%s' bypass)
 				}
 			}
 		EOF
 		[ -z "$cn_file" ] || printf 'include "%s"\n' "$cn_file"
-	} | nft -f - || return 1
+	} | nft -f - 2>>"$LOG_FILE" || return 1
 	[ -z "${1:-}" ] || printf '%s\n' "$1" > "$ROUTING_READY" || return 1
 	trap - EXIT
-	log_ports "Loaded LAN interception ports: $ports."
+	log_ports "Loaded LAN interception ports ($PROXY_MODE): $ports."
 	[ -z "$fakeip4" ] && [ -z "$fakeip6" ] || log_ports "Detected fake-ip mode; bypassing port filter for ${fakeip4:+$fakeip4}${fakeip4:+${fakeip6:+ and }}${fakeip6:+$fakeip6}."
 	[ "$acl_mode" = all ] || log_ports "Loaded LAN access control (mode: $acl_mode)."
 	case "$cn_source" in
@@ -510,6 +612,7 @@ log_dnsmasq() {
 
 fw4_tunnel_ready() {
 	nft list chain inet fw4 input 2>/dev/null | grep -Fq 'singgate tunnel input' &&
+		nft list chain inet fw4 input 2>/dev/null | grep -Fq 'singgate tproxy input' &&
 		nft list chain inet fw4 forward 2>/dev/null | grep -Fq 'singgate tunnel'
 }
 
@@ -558,7 +661,7 @@ start_service() {
 	fi
 
 	if ! prepare_runtime_config "$CONFIG" "$RUNTIME_CONFIG" 2>>"$LOG_FILE"; then
-		log_ports 'Could not generate the runtime JSON. Check that the configuration has a single tun inbound.'
+		log_ports 'Could not generate the runtime JSON. Check that the configuration has a single tun or tproxy inbound.'
 		return 1
 	fi
 	if ! fw4_tunnel_ready && ! { fw4 reload && fw4_tunnel_ready; }; then

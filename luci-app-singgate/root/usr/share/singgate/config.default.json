@@ -14,8 +14,9 @@
       },
       {
         "tag": "china-dns",
-        "type": "udp",
-        "server": "223.5.5.5"
+        "type": "https",
+        "server": "223.5.5.5",
+        "path": "/dns-query"
       }
     ],
     "rules": [

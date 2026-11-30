@@ -14,8 +14,8 @@ Instead of bloated form-based node and rule generators, it focuses on **service 
 - **Minimal & Non-Intrusive Raw JSON/JSONC**
   - Preserves your saved `/etc/singgate/config.json` (including comments) intact and merges runtime overrides into `/var/run/singgate.json` via OpenWrt `ucode`, automatically setting `singgate0`, `auto_route: false`, `auto_redirect: false`, `route.default_mark`, and panel API settings.
 
-- **Dedicated nftables Transparent Proxy & Kernel-Level Split Routing**
-  - Manages its own `table inet singgate` firewall rules and policy routing without relying on sing-box's `auto_route` / `auto_redirect` (no `kmod-nft-queue` required).
+- **Dedicated nftables Transparent Proxy & Kernel-Level Split Routing (TUN & TProxy Auto-Detect)**
+  - Automatically adapts between **TUN** (`type: "tun"`) and **TProxy** (`type: "tproxy"`) based on the inbound in your `config.json`, managing its own `table inet singgate` firewall rules and policy routing without relying on sing-box's `auto_route` / `auto_redirect` (no `kmod-nft-queue` required).
   - **Official sing-box Mainland China IP Bypass**: Ships with a bundled mainland China IPv4/IPv6 CIDR dataset (`cn.nft`) generated from `SagerNet/sing-geoip` (`geoip-cn.srs`) with its snapshot date displayed in LuCI. One-click online updates download `geoip-cn.srs`, decompile it with `sing-box rule-set decompile`, and validate the generated nftables sets with `nft -c` before caching.
   - **Selective Port Interception**: Only intercepts common ports by default (`53, 80, 443, 853, 3478, 3479, 5222, 5349, 8443, 19302, 19305`) while bypassing bulk traffic. Automatically detects `fakeip` IPv4/IPv6 ranges in your config and routes them regardless of port.
   - **Smart Local & Forwarded Traffic Bypass**: Automatically bypasses private/reserved addresses and inbound port forwards (DNAT). Supports intercepting router-originated traffic while exempting DHCPv4/DHCPv6 and allowing bypass via packet mark `0x08000000`.
