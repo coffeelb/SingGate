@@ -805,13 +805,22 @@ start_dnsmasq() {
 		log_dnsmasq "Skipping DNS forwarding: existing upstream in $conflict."
 	elif ! singbox_dns_ready "$DNS_PORT" "$pid"; then
 		log_dnsmasq "Skipping DNS forwarding: sing-box has no local DNS listener on port $DNS_PORT."
-	elif printf '%s\n' no-resolv "server=127.0.0.1#$DNS_PORT" > "$dropin" &&
-		printf '%s\n' "$dropin" > "$DNSMASQ_STATE" &&
-		"$DNSMASQ_INIT" restart; then
-		log_dnsmasq "dnsmasq forwarding enabled on 127.0.0.1:$DNS_PORT."
 	else
-		log_dnsmasq 'Could not enable dnsmasq forwarding. Restoring the original upstream.'
-		restore_dnsmasq
+		(
+			routing_lock || exit 1
+			if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || [ "$(cat "$ROUTING_READY" 2>/dev/null)" != "$pid" ]; then
+				log_dnsmasq "Skipping DNS forwarding: sing-box PID ${pid:-none} is no longer active."
+				exit 0
+			fi
+			if printf '%s\n' no-resolv "server=127.0.0.1#$DNS_PORT" > "$dropin" &&
+				printf '%s\n' "$dropin" > "$DNSMASQ_STATE" &&
+				"$DNSMASQ_INIT" restart; then
+				log_dnsmasq "dnsmasq forwarding enabled on 127.0.0.1:$DNS_PORT."
+			else
+				log_dnsmasq 'Could not enable dnsmasq forwarding. Restoring the original upstream.'
+				restore_dnsmasq
+			fi
+		)
 	fi
 	return 0
 }
@@ -820,7 +829,17 @@ stop_service() {
 	case "${action:-}" in
 		stop|restart|reload|shutdown)
 			rm -f "$BOOT_WAN_PENDING" "$RUNTIME_CONFIG"
-			stop_routing
+			(
+				routing_lock || exit 1
+				clear_routing
+				restore_dnsmasq
+			)
+			;;
+		*)
+			(
+				routing_lock || exit 1
+				restore_dnsmasq
+			)
 			;;
 	esac
 	if [ "${action:-}" = stop ]; then
@@ -829,7 +848,6 @@ stop_service() {
 			: > "$UPGRADE_RUNNING" || logger -t singgate 'Could not record running state for package upgrade.'
 		fi
 	fi
-	restore_dnsmasq
 	if [ "${action:-}" = stop ]; then
 		: > "$LOG_FILE" 2>/dev/null
 		: > "$CORE_LOG_FILE" 2>/dev/null

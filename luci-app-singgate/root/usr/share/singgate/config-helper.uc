@@ -232,7 +232,7 @@ function collectHijackDnsInbounds(rules, out) {
 	if (type(rules) != 'array')
 		return;
 	for (let rule in rules) {
-		if (type(rule) != 'object')
+		if (type(rule) != 'object' || rule.invert === true || rule.type == 'logical')
 			continue;
 		if (rule.action == 'hijack-dns' && rule.inbound != null) {
 			const list = type(rule.inbound) == 'array' ? rule.inbound : [ rule.inbound ];
@@ -241,8 +241,6 @@ function collectHijackDnsInbounds(rules, out) {
 					out[tag] = true;
 			}
 		}
-		if (type(rule.rules) == 'array')
-			collectHijackDnsInbounds(rule.rules, out);
 	}
 }
 
