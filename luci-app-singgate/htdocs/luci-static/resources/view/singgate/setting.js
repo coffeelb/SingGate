@@ -257,7 +257,7 @@ return view.extend({
 		o.depends('panel_enabled', '1');
 		o.onclick = function(ev, section_id) {
 			const port = (this.section.formvalue(section_id, 'panel_port') || '9091').trim();
-			window.open('http://' + location.hostname + ':' + port + '/ui/');
+			window.open('http://' + location.hostname + ':' + port + '/dashboard/');
 		};
 
 		o = s.taboption('general', form.Flag, 'ipv6_support', _('IPv6 support'),

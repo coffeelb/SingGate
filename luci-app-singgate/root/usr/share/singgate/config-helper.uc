@@ -145,7 +145,7 @@ function cmdPrepare(src, dst) {
 	const tunDev = getenv('TUN_DEVICE') || 'singgate0';
 	const coreMark = int(getenv('CORE_MARK') || '134217728');
 	const panelEnabled = getenv('PANEL_ENABLED') == '1';
-	const panelPort = getenv('PANEL_PORT') || '9091';
+	const panelPort = int(getenv('PANEL_PORT') || '9091');
 	const panelSecret = getenv('PANEL_SECRET') || '';
 
 	tunInbound.interface_name = tunDev;
@@ -156,19 +156,32 @@ function cmdPrepare(src, dst) {
 		cfg.route = {};
 	cfg.route.default_mark = coreMark;
 
-	if (panelEnabled) {
-		if (type(cfg.experimental) != 'object')
-			cfg.experimental = {};
-		const clashApi = {
-			external_controller: '0.0.0.0:' + panelPort,
-			secret: panelSecret,
-			external_ui: 'ui'
-		};
-		if (type(cfg.route.final) == 'string' && length(cfg.route.final))
-			clashApi.external_ui_download_detour = cfg.route.final;
-		cfg.experimental.clash_api = clashApi;
-	} else if (type(cfg.experimental) == 'object') {
+	if (type(cfg.experimental) == 'object')
 		delete cfg.experimental.clash_api;
+
+	if (type(cfg.services) == 'array') {
+		const kept = [];
+		for (let svc in cfg.services) {
+			if (type(svc) != 'object' || svc.type != 'api')
+				push(kept, svc);
+		}
+		cfg.services = kept;
+	}
+
+	if (panelEnabled) {
+		if (type(cfg.services) != 'array')
+			cfg.services = [];
+		push(cfg.services, {
+			type: 'api',
+			tag: 'singgate-api',
+			listen: '0.0.0.0',
+			listen_port: panelPort,
+			secret: panelSecret,
+			dashboard: {
+				enabled: true,
+				path: 'dashboard'
+			}
+		});
 	}
 
 	const serialized = sprintf('%.2J\n', cfg);
@@ -234,6 +247,14 @@ function cmdInspect(src) {
 	print(sprintf('DNS_PORT=%d\nFAKEIP4=%s\nFAKEIP6=%s\n', dnsPort, fake4, fake6));
 }
 
+function validIpOrCidr4(s) {
+	return type(s) == 'string' && match(s, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?$/) != null;
+}
+
+function validIpOrCidr6(s) {
+	return type(s) == 'string' && index(s, ':') >= 0 && match(s, /^[0-9a-fA-F:]+(\/[0-9]+)?$/) != null;
+}
+
 function cmdBuildCnNft(src, dst) {
 	const raw = fs.readfile(src);
 	if (raw == null)
@@ -254,10 +275,10 @@ function cmdBuildCnNft(src, dst) {
 			continue;
 		const list = type(rule.ip_cidr) == 'array' ? rule.ip_cidr : [ rule.ip_cidr ];
 		for (let item in list) {
-			if (validCidr4(item))
-				push(v4, item);
-			else if (validCidr6(item))
-				push(v6, item);
+			if (validIpOrCidr4(item))
+				push(v4, index(item, '/') >= 0 ? item : item + '/32');
+			else if (validIpOrCidr6(item))
+				push(v6, index(item, '/') >= 0 ? item : item + '/128');
 			else
 				fail('Invalid CIDR entry in rule-set.');
 		}

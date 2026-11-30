@@ -6,8 +6,8 @@ SingGate uses its own nftables table and policy routes. Provide a sing-box
 JSON/JSONC configuration containing a single `tun` inbound. The app keeps the
 saved JSON intact and generates a runtime copy at `/var/run/singgate.json` with
 interface `singgate0`, `auto_route` and `auto_redirect` disabled,
-`route.default_mark` set to `0x08000000`, and optional `clash_api` official
-dashboard settings managed from LuCI.
+`route.default_mark` set to `0x08000000`, and optional native `api` service
+with official `sing-box-dashboard` (`/dashboard/`) managed from LuCI.
 
 The `ports` list in `/etc/config/singgate` selects LAN TCP/UDP ports.
 Router-originated TCP/UDP is also eligible for interception (DHCPv4/DHCPv6

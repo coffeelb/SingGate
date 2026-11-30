@@ -205,17 +205,18 @@ validate_cn_nft() {
 
 update_cn() (
 	umask 077
-	local raw_srs decompiled staged
+	local tmp_dir raw_srs decompiled staged
 	mkdir -p "$WORKDIR" || return 1
 	if [ ! -x "$CORE" ]; then
 		log_ports 'sing-box core was not found.'
 		echo 'sing-box core was not found.' >&2
 		return 1
 	fi
-	raw_srs="$(mktemp "$WORKDIR/.cn-raw.XXXXXX.srs")" || return 1
-	decompiled="$(mktemp "$WORKDIR/.cn-dec.XXXXXX.json")" || { rm -f "$raw_srs"; return 1; }
-	staged="$(mktemp "$WORKDIR/.cn.XXXXXX")" || { rm -f "$raw_srs" "$decompiled"; return 1; }
-	trap 'rm -f "$raw_srs" "$decompiled" "$staged"' EXIT
+	tmp_dir="$(mktemp -d "$WORKDIR/.cn-upd.XXXXXX")" || return 1
+	trap 'rm -rf "$tmp_dir"' EXIT
+	raw_srs="$tmp_dir/geoip-cn.srs"
+	decompiled="$tmp_dir/geoip-cn.json"
+	staged="$tmp_dir/cn.nft"
 	if ! uclient-fetch -q -T 15 -O "$raw_srs" "$CN_URL"; then
 		log_ports 'Could not download mainland China addresses.'
 		echo 'Could not download mainland China addresses.' >&2
