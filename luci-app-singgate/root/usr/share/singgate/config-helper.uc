@@ -171,16 +171,19 @@ function cmdPrepare(src, dst) {
 	if (panelEnabled) {
 		if (type(cfg.services) != 'array')
 			cfg.services = [];
+		const dashboard = {
+			enabled: true,
+			path: 'dashboard'
+		};
+		if (!cfg.route.default_http_client && type(cfg.route.final) == 'string' && length(cfg.route.final))
+			dashboard.http_client = { detour: cfg.route.final };
 		push(cfg.services, {
 			type: 'api',
 			tag: 'singgate-api',
 			listen: '0.0.0.0',
 			listen_port: panelPort,
 			secret: panelSecret,
-			dashboard: {
-				enabled: true,
-				path: 'dashboard'
-			}
+			dashboard
 		});
 	}
 
