@@ -31,7 +31,7 @@ type config_load >/dev/null 2>&1 || . /lib/functions.sh
 START=99
 STOP=10
 USE_PROCD=1
-EXTRA_COMMANDS="clear_log clear_core_log post_up dnsmasq_up stop_routing wan_online update_cn"
+EXTRA_COMMANDS="clear_log clear_core_log post_up post_down dnsmasq_up stop_routing wan_online update_cn"
 
 CORE=/usr/bin/sing-box
 WORKDIR=/etc/singgate
@@ -152,7 +152,7 @@ inspect_config() {
 	PROXY_MODE=tun
 	TPROXY_PORT=0
 	TPROXY_IPV6=1
-	DNS_PORT="$DNS_PORT_DEFAULT"
+	DNS_PORT=0
 	FAKEIP4=
 	FAKEIP6=
 	[ -r "$1" ] || return 0
@@ -294,9 +294,17 @@ clear_routing() {
 }
 
 dnsmasq_up() {
-	[ -n "${1:-}" ] && [ "$(cat "$ROUTING_READY" 2>/dev/null)" = "$1" ] || return 0
-	start_dnsmasq
+	[ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null && [ "$(cat "$ROUTING_READY" 2>/dev/null)" = "$1" ] || return 0
+	start_dnsmasq "$1"
 }
+
+post_down() (
+	routing_lock || return 1
+	[ -n "${1:-}" ] && [ "$(cat "$ROUTING_READY" 2>/dev/null)" = "$1" ] || return 0
+	log_ports "sing-box PID $1 exited; cleaning up routing and DNS forwarding."
+	clear_routing
+	restore_dnsmasq
+)
 
 tproxy_port_ready() {
 	local hex
@@ -308,31 +316,40 @@ tproxy_port_ready() {
 post_up() {
 	local pid="$1" attempt=1 PROXY_MODE TPROXY_PORT TPROXY_IPV6 DNS_PORT FAKEIP4 FAKEIP6
 	[ -n "$pid" ] || return 1
-	inspect_config "$CONFIG"
-	while [ "$attempt" -le 20 ]; do
+	inspect_config "$RUNTIME_CONFIG"
+	while [ "$attempt" -le 45 ]; do
 		kill -0 "$pid" 2>/dev/null || return 1
 		if [ "$PROXY_MODE" = tproxy ]; then
 			if [ "$TPROXY_PORT" -ge 1 ] && tproxy_port_ready "$TPROXY_PORT"; then
 				log_ports "sing-box PID $pid listening on TProxy port $TPROXY_PORT (mode: tproxy)."
-				install_routing "$pid" || return 1
-				/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
-				return 0
+				if install_routing "$pid"; then
+					/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
+					return 0
+				fi
+				log_ports "Routing setup failed for sing-box PID $pid; terminating core."
+				kill -TERM "$pid" 2>/dev/null
+				return 1
 			fi
 		elif grep -Eq "^iff:[[:space:]]+$TUN_DEVICE$" /proc/"$pid"/fdinfo/* 2>/dev/null &&
 			ip link show dev "$TUN_DEVICE" >/dev/null 2>&1; then
 			log_ports "sing-box PID $pid owns $TUN_DEVICE (mode: tun)."
-			install_routing "$pid" || return 1
-			/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
-			return 0
+			if install_routing "$pid"; then
+				/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
+				return 0
+			fi
+			log_ports "Routing setup failed for sing-box PID $pid; terminating core."
+			kill -TERM "$pid" 2>/dev/null
+			return 1
 		fi
-		[ "$attempt" = 20 ] || sleep 1
+		[ "$attempt" = 45 ] || sleep 1
 		attempt=$((attempt + 1))
 	done
 	if [ "$PROXY_MODE" = tproxy ]; then
-		log_ports "Timed out waiting for sing-box PID $pid to listen on TProxy port $TPROXY_PORT."
+		log_ports "Timed out waiting for sing-box PID $pid to listen on TProxy port $TPROXY_PORT; terminating core."
 	else
-		log_ports "Timed out waiting for sing-box PID $pid to create $TUN_DEVICE."
+		log_ports "Timed out waiting for sing-box PID $pid to create $TUN_DEVICE; terminating core."
 	fi
+	kill -TERM "$pid" 2>/dev/null
 	return 1
 }
 
@@ -363,7 +380,7 @@ install_routing() (
 	local panel_enabled panel_port panel_secret quic_reject ipv6_support direct_dns quic_rule=
 	local PROXY_MODE TPROXY_PORT TPROXY_IPV6 DNS_PORT FAKEIP4 FAKEIP6 fakeip4= fakeip6= ip4_local_guard= ip6_local_guard=
 	load_settings
-	inspect_config "$CONFIG"
+	inspect_config "$RUNTIME_CONFIG"
 	fakeip4="$FAKEIP4"
 	fakeip6="$FAKEIP6"
 	[ -z "$fakeip4" ] || ip4_local_guard="ip daddr != $fakeip4 "
@@ -676,7 +693,7 @@ start_service() {
 		return 1
 	fi
 	procd_open_instance main
-	procd_set_param command /bin/sh -c 'log="$1"; shift; exec >> "$log" 2>&1; /etc/init.d/singgate post_up "$$" </dev/null >/dev/null 2>&1 & exec "$@"' \
+	procd_set_param command /bin/sh -c 'log="$1"; shift; exec >> "$log" 2>&1; "$@" & core_pid=$!; trap "kill -TERM $core_pid 2>/dev/null" TERM INT; /etc/init.d/singgate post_up "$core_pid" </dev/null >/dev/null 2>&1 & rc=0; while kill -0 "$core_pid" 2>/dev/null; do wait "$core_pid"; rc=$?; done; /etc/init.d/singgate post_down "$core_pid" </dev/null >/dev/null 2>&1; exit "$rc"' \
 		singgate "$CORE_LOG_FILE" "$CORE" run -D "$WORKDIR" -c "$RUNTIME_CONFIG"
 	procd_set_param respawn 3600 5 3
 	procd_set_param term_timeout 8
@@ -725,12 +742,11 @@ restart() {
 }
 
 singbox_dns_ready() {
-	local dns_port="$1" pid attempt hex
+	local dns_port="$1" pid="$2" attempt hex
 	hex="$(printf '%04X' "$dns_port")"
 	log_dnsmasq "Waiting for sing-box DNS on port $dns_port (PID $$)."
 	for attempt in 1 2 3 4; do
-		pid="$(main_pid)"
-		if [ -n "$pid" ] && [ "$(cat "$ROUTING_READY" 2>/dev/null)" = "$pid" ] &&
+		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ "$(cat "$ROUTING_READY" 2>/dev/null)" = "$pid" ] &&
 			cat /proc/net/udp /proc/net/udp6 2>/dev/null | awk -v hex=":$hex" '
 			$4 == "07" && ($2 == "0100007F" hex || $2 == "7F000001" hex ||
 			 $2 == "00000000" hex || $2 == "00000000000000000000000000000000" hex) { found = 1 }
@@ -766,8 +782,12 @@ service_started() {
 }
 
 start_dnsmasq() {
-	local section config dir dropin conflict DNS_PORT FAKEIP4 FAKEIP6
-	inspect_config "$CONFIG"
+	local pid="$1" section config dir dropin conflict PROXY_MODE TPROXY_PORT TPROXY_IPV6 DNS_PORT FAKEIP4 FAKEIP6
+	inspect_config "$RUNTIME_CONFIG"
+	if [ "$DNS_PORT" -lt 1 ] || [ "$DNS_PORT" -gt 65535 ]; then
+		log_dnsmasq 'Skipping DNS forwarding: no dns-in inbound configured.'
+		return 0
+	fi
 	section="$(uci -q show 'dhcp.@dnsmasq[0]' | sed -n '1s/^dhcp\.\([^=]*\)=dnsmasq$/\1/p')"
 	config="/tmp/etc/dnsmasq.conf.$section"
 	dir="$(sed -n 's/^conf-dir=//p' "$config" 2>/dev/null | head -n 1)"
@@ -783,7 +803,7 @@ start_dnsmasq() {
 		log_dnsmasq 'Skipping DNS forwarding: no supported dnsmasq configuration directory.'
 	elif conflict="$(dnsmasq_upstream_conflict "$config" "$dir" "$dropin")" && [ -n "$conflict" ]; then
 		log_dnsmasq "Skipping DNS forwarding: existing upstream in $conflict."
-	elif ! singbox_dns_ready "$DNS_PORT"; then
+	elif ! singbox_dns_ready "$DNS_PORT" "$pid"; then
 		log_dnsmasq "Skipping DNS forwarding: sing-box has no local DNS listener on port $DNS_PORT."
 	elif printf '%s\n' no-resolv "server=127.0.0.1#$DNS_PORT" > "$dropin" &&
 		printf '%s\n' "$dropin" > "$DNSMASQ_STATE" &&

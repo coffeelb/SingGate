@@ -153,6 +153,16 @@ function cmdPrepare(src, dst) {
 		const tp = tproxyInbound.listen_port;
 		if (type(tp) != 'int' || tp < 1 || tp > 65535)
 			fail('tproxy inbound must specify a valid listen_port (1-65535).');
+		if (tproxyInbound.network != null && tproxyInbound.network != '') {
+			const nets = type(tproxyInbound.network) == 'array' ? tproxyInbound.network : [ tproxyInbound.network ];
+			let hasTcp = false, hasUdp = false;
+			for (let n in nets) {
+				if (n == 'tcp') hasTcp = true;
+				else if (n == 'udp') hasUdp = true;
+			}
+			if (!hasTcp || !hasUdp)
+				fail('tproxy inbound must accept both tcp and udp (omit "network").');
+		}
 	}
 
 	const tunDev = getenv('TUN_DEVICE') || 'singgate0';
@@ -218,12 +228,34 @@ function validCidr6(s) {
 	return type(s) == 'string' && index(s, ':') >= 0 && match(s, /^[0-9a-fA-F:]+\/[0-9]+$/) != null;
 }
 
+function collectHijackDnsInbounds(rules, out) {
+	if (type(rules) != 'array')
+		return;
+	for (let rule in rules) {
+		if (type(rule) != 'object')
+			continue;
+		if (rule.action == 'hijack-dns' && rule.inbound != null) {
+			const list = type(rule.inbound) == 'array' ? rule.inbound : [ rule.inbound ];
+			for (let tag in list) {
+				if (type(tag) == 'string' && length(tag))
+					out[tag] = true;
+			}
+		}
+		if (type(rule.rules) == 'array')
+			collectHijackDnsInbounds(rule.rules, out);
+	}
+}
+
 function cmdInspect(src) {
 	const cfg = loadConfig(src);
 	let dnsPort = 0;
 	let proxyMode = 'tun';
 	let tproxyPort = 0;
 	let tproxyIpv6 = 1;
+
+	const dnsTags = {};
+	if (type(cfg.route) == 'object')
+		collectHijackDnsInbounds(cfg.route.rules, dnsTags);
 
 	if (type(cfg.inbounds) == 'array') {
 		for (let ib in cfg.inbounds) {
@@ -240,7 +272,9 @@ function cmdInspect(src) {
 		}
 		if (!dnsPort) {
 			for (let ib in cfg.inbounds) {
-				if (type(ib) == 'object' && ib.type == 'direct' && type(ib.listen_port) == 'int') {
+				if (type(ib) == 'object' && ib.type == 'direct' &&
+				    type(ib.tag) == 'string' && dnsTags[ib.tag] &&
+				    type(ib.listen_port) == 'int') {
 					dnsPort = ib.listen_port;
 					break;
 				}
@@ -248,7 +282,7 @@ function cmdInspect(src) {
 		}
 	}
 	if (dnsPort < 1 || dnsPort > 65535)
-		dnsPort = 1054;
+		dnsPort = 0;
 
 	let fake4 = '';
 	let fake6 = '';
