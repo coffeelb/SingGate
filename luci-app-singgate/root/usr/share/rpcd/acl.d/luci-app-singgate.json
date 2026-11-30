@@ -1,23 +1,29 @@
 {
-	"luci-app-singgate": {
-		"description": "Grant access to SingGate",
-		"read": {
-			"cgi-io": [ "download" ],
-			"file": {
-				"/etc/singgate/config.json": [ "read" ],
-				"/usr/share/singgate/default-config.json": [ "read" ],
-				"/var/log/singgate/singgate.log": [ "read" ]
-			},
-			"ubus": {
-				"service": [ "list" ]
-			}
-		},
-		"write": {
-			"file": {
-				"/etc/singgate/config.json": [ "write" ],
-				"/tmp/singgate-check.json": [ "write" ],
-				"/etc/init.d/singgate": [ "exec" ]
-			}
-		}
-	}
+  "luci-app-singgate": {
+    "description": "Manage the SingGate service and its JSON configuration",
+    "read": {
+      "ubus": {
+        "singgate": [ "status", "version", "read_config", "connection_check" ],
+        "luci-rpc": [ "getHostHints", "getNetworkDevices" ],
+        "network.interface": [ "dump" ]
+      },
+      "uci": [ "singgate" ]
+    },
+    "write": {
+      "ubus": {
+        "singgate": [ "service_action", "check_config", "save_config", "update_cn" ]
+      },
+      "uci": [ "singgate" ]
+    }
+  },
+  "luci-app-singgate-log": {
+    "description": "Read the SingGate log",
+    "read": {
+      "cgi-io": [ "download" ],
+      "file": {
+        "/var/log/singgate/singgate.log": [ "read" ],
+        "/var/log/singgate/sing-box.log": [ "read" ]
+      }
+    }
+  }
 }

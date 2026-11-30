@@ -1,0 +1,36 @@
+#!/bin/sh
+
+uci -q batch <<-EOF >/dev/null
+	delete ucitrack.@singgate[0]
+	add ucitrack singgate
+	set ucitrack.@singgate[-1].init=singgate
+	commit ucitrack
+EOF
+
+if [ "$(uci -q get singgate.config)" != "singgate" ]; then
+	uci -q batch <<-EOF >/dev/null
+		set singgate.config=singgate
+		set singgate.config.enabled='0'
+		set singgate.config.ports='53, 80, 443, 853, 3478, 3479, 5222, 5349, 8443, 19302, 19305'
+		set singgate.config.panel_enabled='0'
+		set singgate.config.panel_port='9091'
+		set singgate.config.panel_secret='666V888c'
+		set singgate.config.ipv6_support='1'
+		set singgate.config.quic_reject='1'
+		set singgate.config.acl_mode='all'
+	EOF
+fi
+
+if [ "$(uci -q get singgate.main)" = "singgate" ]; then
+	uci -q delete singgate.main
+fi
+
+if /etc/init.d/singgate enabled 2>/dev/null; then
+	uci -q set singgate.config.enabled='1'
+else
+	uci -q set singgate.config.enabled='0'
+fi
+
+uci -q commit singgate
+
+exit 0

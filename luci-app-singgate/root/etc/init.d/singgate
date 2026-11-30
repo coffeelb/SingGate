@@ -1,211 +1,744 @@
 #!/bin/sh /etc/rc.common
-# Copyright (C) 2026 COFFEELB
-# SPDX-License-Identifier: GPL-3.0-only
 
-# Skip automatic service activation on a fresh APK install.
-case "${APK_SCRIPT:-}:${action:-}" in
-	post-install:enable|post-install:start) exit 0 ;;
-	post-upgrade:start) /etc/init.d/singgate enabled || exit 0 ;;
+UPGRADE_RUNNING=/var/run/singgate-upgrade-running
+opkg_upgrade=
+[ "${PKG_ROOT+x}" ] && [ "${PKG_UPGRADE:-}" = 1 ] &&
+	[ -z "${APK_SCRIPT:-}" ] && opkg_upgrade=1
+
+# OpenWrt's package hooks call start even when the user has never started us.
+case "${action:-}" in
+	start)
+		[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+		if [ "${PKG_ROOT+x}" ] || [ "${pkgname:-}" = "luci-app-singgate" ]; then
+			[ "$opkg_upgrade" ] && [ -f "$UPGRADE_RUNNING" ] || exit 0
+			rm -f "$UPGRADE_RUNNING" || exit 1
+		fi
+		case "${APK_SCRIPT:-}" in
+			post-install|post-upgrade) exit 0 ;;
+		esac
+		;;
+	enable)
+		[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+		[ -z "${PKG_ROOT+x}" ] && [ "${pkgname:-}" != "luci-app-singgate" ] || exit 0
+		case "${APK_SCRIPT:-}" in
+			post-install|post-upgrade) exit 0 ;;
+		esac
+		;;
 esac
 
-# Skip automatic enablement while assembling a firmware root filesystem.
-if [ -n "${IPKG_INSTROOT:-}" ] && [ "${action:-}" = "enable" ]; then
-	exit 0
-fi
+type config_load >/dev/null 2>&1 || . /lib/functions.sh
 
-USE_PROCD=1
 START=99
 STOP=10
-EXTRA_COMMANDS="check_config clear_log version"
+USE_PROCD=1
+EXTRA_COMMANDS="clear_log clear_core_log post_up dnsmasq_up stop_routing wan_online update_cn"
 
-PROG=/usr/bin/sing-box
-CONF_FILE=/etc/singgate/config.json
-DEFAULT_WORK_DIR=/etc/singgate
-CHECK_FILE=/tmp/singgate-check.json
+CORE=/usr/bin/sing-box
+WORKDIR=/etc/singgate
+CONFIG="$WORKDIR/config.json"
+CONFIG_HELPER=/usr/share/singgate/config-helper.uc
+PANEL_UI_URL=https://github.com/Zephyruso/zashboard/releases/latest/download/dist-no-fonts.zip
+DEFAULT_PORTS_CONFIG=/usr/share/singgate/proxy-ports.default
 LOG_DIR=/var/log/singgate
 LOG_FILE="$LOG_DIR/singgate.log"
-
-version() {
-	"$PROG" version
-}
+CORE_LOG_FILE="$LOG_DIR/sing-box.log"
+DNS_PORT_DEFAULT=1054
+DIRECT_DNS4=223.5.5.5
+DNSMASQ_INIT=/etc/init.d/dnsmasq
+DNSMASQ_STATE=/var/run/singgate-dnsmasq
+TUN_DEVICE=singgate0
+ROUTE_TABLE=10901
+TUN_MARK=0x10000000
+CORE_MARK=0x08000000
+RUNTIME_CONFIG=/var/run/singgate.json
+ROUTING_READY=/var/run/singgate-routing.pid
+BOOT_WAN_PENDING=/var/run/singgate-boot-wan
+CN_CACHE="$WORKDIR/cn.nft"
+CN_DEFAULT=/usr/share/singgate/cn.nft
+CN_URL=https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs
 
 prepare_log() (
 	umask 077
-	mkdir -p "$LOG_DIR" && : >> "$LOG_FILE"
+	mkdir -p "$LOG_DIR" && : >> "$LOG_FILE" && : >> "$CORE_LOG_FILE"
 )
 
-clear_log() (
-	prepare_log || exit 1
-	exec 9>"$LOG_DIR/log.lock" || exit 1
-	flock -x 9 && : > "$LOG_FILE"
-)
-
-strip_hash_comments() {
-	# Drop # comments outside strings and JSONC comments from the parser input.
-	awk '
-	{
-		line = ""
-		for (i = 1; i <= length($0); i++) {
-			c = substr($0, i, 1)
-			pair = substr($0, i, 2)
-			if (block) {
-				if (pair == "*/") {
-					block = 0
-					line = line pair
-					i++
-				} else
-					line = line c
-			} else if (quoted) {
-				line = line c
-				if (escaped)
-					escaped = 0
-				else if (c == "\\")
-					escaped = 1
-				else if (c == "\"")
-					quoted = 0
-			} else if (pair == "//") {
-				line = line substr($0, i)
-				break
-			} else if (pair == "/*") {
-				line = line pair
-				block = 1
-				i++
-			} else if (c == "#") {
-				break
-			} else {
-				line = line c
-				if (c == "\"")
-					quoted = 1
-			}
-		}
-		print line
-	}' "$1"
+clear_log() {
+	prepare_log && : > "$LOG_FILE"
 }
 
-validate_config() {
-	local config="$1" work_dir="$2" output_type filter_status=0
+clear_core_log() {
+	prepare_log && : > "$CORE_LOG_FILE"
+}
 
-	"$PROG" check -c "$config" -D "$work_dir" || return 1
+log_ports() {
+	prepare_log && printf '%s [firewall] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG_FILE"
+}
 
-	# A successful root match distinguishes a missing field from a parse failure.
-	output_type="$(strip_hash_comments "$config" | jsonfilter -t '@' -t '@.log.output')" || filter_status=$?
-	case "$filter_status:$output_type" in
-		1:object) return 0 ;;
-		0:object'
-'*) ;;
-		*) printf '%s\n' 'Unable to verify the SingGate log configuration.' >&2; return 1 ;;
+normalize_ports() {
+	printf '%s\n' "$1" | awk -F, '
+		NR != 1 || NF == 0 { exit 1 }
+		{
+			for (i = 1; i <= NF; i++) {
+				gsub(/^[ \t]+|[ \t]+$/, "", $i)
+				if ($i !~ /^[0-9]+$/ || $i + 0 < 1 || $i + 0 > 65535)
+					exit 1
+				port = $i + 0
+				if (!seen[port]++)
+					ports = ports (ports == "" ? "" : ", ") port
+			}
+			if (length(ports) > 4096)
+				exit 1
+			print ports
+		}'
+}
+
+normalize_acl_entries() {
+	printf '%s\n' "$1" | awk '
+		{
+			n = split($0, arr, /[, \t\r\n]+/)
+			for (i = 1; i <= n; i++) {
+				if (arr[i] == "") continue
+				item = tolower(arr[i])
+				if (item !~ /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/ &&
+				    item !~ /^[0-9.]+(\/[0-9]+)?$/ &&
+				    !(item ~ /^[0-9a-f:]+(\/[0-9]+)?$/ && index(item, ":") > 0))
+					exit 1
+				if (!seen[item]++)
+					out = out (out == "" ? "" : ", ") item
+			}
+		}
+		END {
+			if (length(out) > 4096)
+				exit 1
+			print out
+		}'
+}
+
+emit_acl_sets() {
+	printf '%s\n' "$1" | awk '
+		{
+			n = split($0, arr, /[, \t\r\n]+/)
+			for (i = 1; i <= n; i++) {
+				if (arr[i] == "") continue
+				if (arr[i] ~ /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)
+					mac = mac (mac ? ", " : "") arr[i]
+				else if (index(arr[i], ":") > 0)
+					ip6 = ip6 (ip6 ? ", " : "") arr[i]
+				else
+					ip4 = ip4 (ip4 ? ", " : "") arr[i]
+			}
+		}
+		END {
+			if (mac) printf "\t\tset acl_mac { type ether_addr; elements = { %s }; }\n", mac
+			if (ip4) printf "\t\tset acl_ip4 { type ipv4_addr; flags interval; auto-merge; elements = { %s }; }\n", ip4
+			if (ip6) printf "\t\tset acl_ip6 { type ipv6_addr; flags interval; auto-merge; elements = { %s }; }\n", ip6
+		}'
+}
+
+valid_ipv4() {
+	printf '%s\n' "$1" | awk -F. 'NR==1 && NF==4 {
+		for (i=1; i<=4; i++) if ($i !~ /^[0-9]+$/ || $i+0 > 255) exit 1
+		ok = 1
+	} END { exit !ok }'
+}
+
+inspect_config() {
+	local out line key val
+	DNS_PORT="$DNS_PORT_DEFAULT"
+	FAKEIP4=
+	FAKEIP6=
+	[ -r "$1" ] || return 0
+	out="$(ucode "$CONFIG_HELPER" inspect "$1" 2>/dev/null)" || return 0
+	while IFS= read -r line; do
+		key="${line%%=*}"
+		val="${line#*=}"
+		case "$key" in
+			DNS_PORT)
+				case "$val" in
+					''|*[!0-9]*) ;;
+					*) [ "$val" -ge 1 ] && [ "$val" -le 65535 ] && DNS_PORT="$val" ;;
+				esac
+				;;
+			FAKEIP4) FAKEIP4="$val" ;;
+			FAKEIP6) FAKEIP6="$val" ;;
+		esac
+	done <<-EOF
+		$out
+	EOF
+}
+
+load_settings() {
+	config_load singgate
+	config_get_bool panel_enabled config panel_enabled 0
+	config_get panel_port config panel_port 9091
+	config_get panel_secret config panel_secret ''
+	config_get_bool quic_reject config quic_reject 1
+	config_get_bool ipv6_support config ipv6_support 1
+	config_get direct_dns config direct_dns "$DIRECT_DNS4"
+	valid_ipv4 "$direct_dns" || direct_dns="$DIRECT_DNS4"
+	case "$panel_port" in
+		''|*[!0-9]*) panel_port=9091 ;;
+		*) [ "$panel_port" -ge 1 ] && [ "$panel_port" -le 65535 ] || panel_port=9091 ;;
 	esac
-	printf '%s\n' 'Remove log.output. SingGate manages its own log file.' >&2
+}
+
+# Keep the user's JSON intact. Merge runtime overrides into a separate runtime file.
+prepare_runtime_config() (
+	umask 077
+	local panel_enabled panel_port panel_secret quic_reject ipv6_support direct_dns
+	load_settings
+	TUN_DEVICE="$TUN_DEVICE" \
+	CORE_MARK="$((CORE_MARK))" \
+	PANEL_ENABLED="$panel_enabled" \
+	PANEL_PORT="$panel_port" \
+	PANEL_SECRET="$panel_secret" \
+	PANEL_UI_URL="$PANEL_UI_URL" \
+		ucode "$CONFIG_HELPER" prepare "$1" "$2"
+)
+
+check_runtime_config() {
+	prepare_runtime_config "$1" "$2" || return 1
+	"$CORE" check -D "$WORKDIR" -c "$2"
+}
+
+validate_cn_nft() {
+	sed 's/^table inet singgate /table inet singgate_check /' "$1" | nft -c -f - >/dev/null 2>&1
+}
+
+update_cn() (
+	umask 077
+	local raw_srs decompiled staged
+	mkdir -p "$WORKDIR" || return 1
+	if [ ! -x "$CORE" ]; then
+		log_ports 'sing-box core was not found.'
+		echo 'sing-box core was not found.' >&2
+		return 1
+	fi
+	raw_srs="$(mktemp "$WORKDIR/.cn-raw.XXXXXX.srs")" || return 1
+	decompiled="$(mktemp "$WORKDIR/.cn-dec.XXXXXX.json")" || { rm -f "$raw_srs"; return 1; }
+	staged="$(mktemp "$WORKDIR/.cn.XXXXXX")" || { rm -f "$raw_srs" "$decompiled"; return 1; }
+	trap 'rm -f "$raw_srs" "$decompiled" "$staged"' EXIT
+	if ! uclient-fetch -q -T 15 -O "$raw_srs" "$CN_URL"; then
+		log_ports 'Could not download mainland China addresses.'
+		echo 'Could not download mainland China addresses.' >&2
+		return 1
+	fi
+	if ! "$CORE" rule-set decompile "$raw_srs" -o "$decompiled" >/dev/null 2>&1; then
+		log_ports 'Could not decompile geoip-cn.srs.'
+		echo 'Could not decompile geoip-cn.srs.' >&2
+		return 1
+	fi
+	if ! ucode "$CONFIG_HELPER" build-cn-nft "$decompiled" "$staged" 2>/dev/null || ! validate_cn_nft "$staged"; then
+		log_ports 'Downloaded mainland China address list is invalid.'
+		echo 'Downloaded mainland China address list is invalid.' >&2
+		return 1
+	fi
+	if [ -f "$CN_CACHE" ] && cmp -s "$staged" "$CN_CACHE"; then
+		log_ports 'Mainland China address cache is already up to date.'
+		printf '%s\n' unchanged
+		return 0
+	fi
+	if mv -f "$staged" "$CN_CACHE"; then
+		log_ports 'Saved mainland China address cache. Restart SingGate to apply it.'
+		printf '%s\n' updated
+	else
+		log_ports 'Could not save the downloaded mainland China addresses.'
+		echo 'Could not save the downloaded mainland China addresses.' >&2
+		return 1
+	fi
+)
+
+routing_lock() {
+	exec 9>/var/lock/singgate-routing.lock && flock 9
+}
+
+stop_routing() (
+	routing_lock || return 1
+	[ -z "${1:-}" ] || [ "$(cat "$ROUTING_READY" 2>/dev/null)" = "$1" ] || return 0
+	clear_routing
+)
+
+clear_routing() {
+	local family
+	rm -f "$ROUTING_READY"
+	nft delete table inet singgate 2>/dev/null
+	for family in -4 -6; do
+		ip "$family" rule del pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" 2>/dev/null
+		ip "$family" route del default dev "$TUN_DEVICE" table "$ROUTE_TABLE" 2>/dev/null
+	done
+	return 0
+}
+
+dnsmasq_up() {
+	[ -n "${1:-}" ] && [ "$(cat "$ROUTING_READY" 2>/dev/null)" = "$1" ] || return 0
+	start_dnsmasq
+}
+
+post_up() {
+	local pid="$1" attempt=1
+	[ -n "$pid" ] || return 1
+	while [ "$attempt" -le 20 ]; do
+		kill -0 "$pid" 2>/dev/null || return 1
+		if grep -Eq "^iff:[[:space:]]+$TUN_DEVICE$" /proc/"$pid"/fdinfo/* 2>/dev/null &&
+			ip link show dev "$TUN_DEVICE" >/dev/null 2>&1; then
+			log_ports "sing-box PID $pid owns $TUN_DEVICE."
+			install_routing "$pid" || return 1
+			/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
+			return 0
+		fi
+		[ "$attempt" = 20 ] || sleep 1
+		attempt=$((attempt + 1))
+	done
+	log_ports "Timed out waiting for sing-box PID $pid to create $TUN_DEVICE."
 	return 1
 }
 
-check_config() {
-	local work_dir
-
+install_routing() (
+	local ports lan_devs= listen_ifaces= dev family families=-4 ipv6_bypass= ipv6_reject= cn_file= cn_source= acl_mode=all acl_entries= acl_sets= macs= ip4s= ip6s=
+	log_ports "Waiting for routing lock (PID $$)."
+	routing_lock || return 1
+	log_ports "Routing lock acquired (PID $$)."
 	config_load singgate
-	config_get work_dir main work_dir "$DEFAULT_WORK_DIR"
-	validate_config "$CHECK_FILE" "$work_dir"
+	config_get ports config ports ''
+	[ -n "$ports" ] || ports="$(cat "$DEFAULT_PORTS_CONFIG")"
+	ports="$(normalize_ports "$ports")" || return 1
+	config_get listen_ifaces config listen_interfaces ''
+	config_get acl_mode config acl_mode 'all'
+	case "$acl_mode" in
+		all|bypass|proxy) ;;
+		*) acl_mode=all ;;
+	esac
+	if [ "$acl_mode" != all ]; then
+		config_get macs config acl_mac ''
+		config_get ip4s config acl_ipv4 ''
+		config_get ip6s config acl_ipv6 ''
+		acl_entries="$macs $ip4s $ip6s"
+		if [ -n "$(printf '%s' "$acl_entries" | tr -d ' \t\r\n')" ]; then
+			acl_entries="$(normalize_acl_entries "$acl_entries")" && acl_sets="$(emit_acl_sets "$acl_entries")" || return 1
+		fi
+	fi
+	local panel_enabled panel_port panel_secret quic_reject ipv6_support direct_dns quic_rule=
+	local DNS_PORT FAKEIP4 FAKEIP6 fakeip4= fakeip6= ip4_local_guard= ip6_local_guard=
+	load_settings
+	inspect_config "$CONFIG"
+	fakeip4="$FAKEIP4"
+	fakeip6="$FAKEIP6"
+	[ -z "$fakeip4" ] || ip4_local_guard="ip daddr != $fakeip4 "
+	[ -z "$fakeip6" ] || ip6_local_guard="ip6 daddr != $fakeip6 "
+	[ -n "$listen_ifaces" ] || listen_ifaces="$(ubus call network.interface.lan status | jsonfilter -e '@.l3_device')"
+	for dev in $listen_ifaces; do
+		case "$dev" in
+			''|*[!a-zA-Z0-9_.:@-]*|lo|"$TUN_DEVICE"|mimogate0) continue ;;
+		esac
+		lan_devs="${lan_devs:+$lan_devs, }\"$dev\""
+	done
+	[ -n "$lan_devs" ] || return 1
+	local unselected_devs= iface st acl_dns4= acl_dns6=
+	if [ -n "$fakeip4" ] || [ -n "$fakeip6" ]; then
+		for iface in $(ubus call network.interface dump 2>/dev/null | jsonfilter -e '@.interface[*].interface'); do
+			case "$iface" in loopback|wan*|WAN*) continue ;; esac
+			st="$(ubus call "network.interface.$iface" status 2>/dev/null)" || continue
+			printf '%s' "$st" | jsonfilter -e '@.route[@.mask=0].mask' >/dev/null 2>&1 && continue
+			dev="$(printf '%s' "$st" | jsonfilter -e '@.l3_device')"
+			case "$dev" in ''|*[!a-zA-Z0-9_.:@-]*|lo|"$TUN_DEVICE"|mimogate0) continue ;; esac
+			case ", $lan_devs, $unselected_devs, " in *", \"$dev\", "*) continue ;; esac
+			unselected_devs="${unselected_devs:+$unselected_devs, }\"$dev\""
+		done
+	fi
+	ip link show dev "$TUN_DEVICE" >/dev/null || return 1
+	if [ "$ipv6_support" != 1 ]; then
+		ipv6_reject='meta nfproto ipv6 reject'
+	elif ip -6 addr show dev "$TUN_DEVICE" scope global | grep -q 'inet6 '; then
+		families='-4 -6'
+	else
+		ipv6_bypass='meta nfproto ipv6 return'
+		log_ports "IPv6 support is enabled, but $TUN_DEVICE has no global IPv6 address (check tun address in config.json). Bypassing IPv6."
+	fi
+	[ "$quic_reject" != 1 ] || quic_rule='udp dport { 80, 443 } reject'
+	if [ -s "$CN_CACHE" ]; then
+		cn_file="$CN_CACHE"
+		cn_source=cached
+	elif [ -s "$CN_DEFAULT" ]; then
+		cn_file="$CN_DEFAULT"
+		cn_source=bundled
+	fi
+	clear_routing
+	trap 'clear_routing' EXIT
+	for family in $families; do
+		ip "$family" route add default dev "$TUN_DEVICE" table "$ROUTE_TABLE" &&
+			ip "$family" rule add pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" || return 1
+	done
+
+	# Match after destination NAT so forwarded ports and local addresses keep their routes.
+	{
+		cat <<-EOF
+			table inet singgate {
+				set ports { type inet_service; elements = { $ports }; }
+				set cn4 { type ipv4_addr; flags interval; auto-merge; }
+				set cn6 { type ipv6_addr; flags interval; auto-merge; }
+		EOF
+		[ -z "$acl_sets" ] || printf '%s\n' "$acl_sets"
+		cat <<-EOF
+				chain bypass {
+					$ipv6_bypass
+					ct direction reply return
+					fib daddr type { local, broadcast, multicast, anycast } return
+					${ip4_local_guard}ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
+					${ip6_local_guard}ip6 daddr { ::/128, ::1, fc00::/7, fe80::/10, ff00::/8 } return
+					ip daddr @cn4 counter return
+					ip6 daddr @cn6 counter return
+					$ipv6_reject
+					$quic_rule
+					meta mark set meta mark | $TUN_MARK
+				}
+				chain lan_proxy {
+		EOF
+		if [ -n "$fakeip4" ] || [ -n "$fakeip6" ]; then
+			printf '\t\tmeta l4proto != { tcp, udp } return\n'
+			[ -z "$fakeip4" ] || printf '\t\tip daddr %s goto bypass\n' "$fakeip4"
+			[ -z "$fakeip6" ] || printf '\t\tip6 daddr %s goto bypass\n' "$fakeip6"
+			printf '\t\tth dport @ports goto bypass\n'
+		else
+			printf '\t\tmeta l4proto { tcp, udp } th dport @ports goto bypass\n'
+		fi
+		cat <<-EOF
+				}
+				chain prerouting {
+					type filter hook prerouting priority -90; policy accept;
+					ct status dnat return
+					iifname != { $lan_devs } return
+		EOF
+		case "$acl_mode" in
+			bypass)
+				case "$acl_sets" in *'set acl_mac '*) printf '\t\tether saddr @acl_mac return\n' ;; esac
+				case "$acl_sets" in *'set acl_ip4 '*) printf '\t\tip saddr @acl_ip4 return\n' ;; esac
+				case "$acl_sets" in *'set acl_ip6 '*) printf '\t\tip6 saddr @acl_ip6 return\n' ;; esac
+				printf '\t\tgoto lan_proxy\n'
+				;;
+			proxy)
+				case "$acl_sets" in *'set acl_mac '*) printf '\t\tether saddr @acl_mac goto lan_proxy\n' ;; esac
+				case "$acl_sets" in *'set acl_ip4 '*) printf '\t\tip saddr @acl_ip4 goto lan_proxy\n' ;; esac
+				case "$acl_sets" in *'set acl_ip6 '*) printf '\t\tip6 saddr @acl_ip6 goto lan_proxy\n' ;; esac
+				;;
+			*)
+				printf '\t\tgoto lan_proxy\n'
+				;;
+		esac
+		cat <<-EOF
+				}
+		EOF
+		if [ "$acl_mode" = proxy ] || { [ "$acl_mode" = bypass ] && case "$acl_sets" in *'set acl_mac '*|*'set acl_ip4 '*) true ;; *) false ;; esac; }; then
+			acl_dns4=1
+		fi
+		if [ "$acl_mode" = proxy ] || { [ "$acl_mode" = bypass ] && case "$acl_sets" in *'set acl_mac '*|*'set acl_ip6 '*) true ;; *) false ;; esac; }; then
+			acl_dns6=1
+		fi
+		if [ -n "$acl_dns4" ] || [ -n "$unselected_devs" ]; then
+			cat <<-EOF
+				chain dns_bypass {
+					type nat hook prerouting priority dstnat - 5; policy accept;
+					meta nfproto != ipv4 return
+					fib daddr type != local return
+					meta l4proto != { tcp, udp } return
+					th dport != 53 return
+			EOF
+			[ -z "$unselected_devs" ] || printf '\t\tiifname { %s } dnat ip to %s\n' "$unselected_devs" "$direct_dns"
+			if [ -n "$acl_dns4" ]; then
+				printf '\t\tiifname != { %s } return\n' "$lan_devs"
+				if [ "$acl_mode" = bypass ]; then
+					case "$acl_sets" in *'set acl_mac '*) printf '\t\tether saddr @acl_mac dnat ip to %s\n' "$direct_dns" ;; esac
+					case "$acl_sets" in *'set acl_ip4 '*) printf '\t\tip saddr @acl_ip4 dnat ip to %s\n' "$direct_dns" ;; esac
+				else
+					case "$acl_sets" in *'set acl_mac '*) printf '\t\tether saddr @acl_mac return\n' ;; esac
+					case "$acl_sets" in *'set acl_ip4 '*) printf '\t\tip saddr @acl_ip4 return\n' ;; esac
+					printf '\t\tdnat ip to %s\n' "$direct_dns"
+				fi
+			fi
+			printf '\t}\n'
+		fi
+		if [ -n "$acl_dns6" ] || [ -n "$unselected_devs" ]; then
+			cat <<-EOF
+				chain dns_bypass6 {
+					type filter hook input priority filter - 5; policy accept;
+					meta nfproto != ipv6 return
+					meta l4proto != { tcp, udp } return
+					th dport != 53 return
+			EOF
+			[ -z "$unselected_devs" ] || printf '\t\tiifname { %s } reject\n' "$unselected_devs"
+			if [ -n "$acl_dns6" ]; then
+				printf '\t\tiifname != { %s } return\n' "$lan_devs"
+				if [ "$acl_mode" = bypass ]; then
+					case "$acl_sets" in *'set acl_mac '*) printf '\t\tether saddr @acl_mac reject\n' ;; esac
+					case "$acl_sets" in *'set acl_ip6 '*) printf '\t\tip6 saddr @acl_ip6 reject\n' ;; esac
+				else
+					case "$acl_sets" in *'set acl_mac '*) printf '\t\tether saddr @acl_mac return\n' ;; esac
+					case "$acl_sets" in *'set acl_ip6 '*) printf '\t\tip6 saddr @acl_ip6 return\n' ;; esac
+					printf '\t\treject\n'
+				fi
+			fi
+			printf '\t}\n'
+		fi
+		cat <<-EOF
+				chain output {
+					type route hook output priority mangle; policy accept;
+					meta mark & $CORE_MARK != 0 return
+					udp dport { 67, 547 } return
+					meta l4proto { tcp, udp } jump bypass
+				}
+			}
+		EOF
+		[ -z "$cn_file" ] || printf 'include "%s"\n' "$cn_file"
+	} | nft -f - || return 1
+	[ -z "${1:-}" ] || printf '%s\n' "$1" > "$ROUTING_READY" || return 1
+	trap - EXIT
+	log_ports "Loaded LAN interception ports: $ports."
+	[ -z "$fakeip4" ] && [ -z "$fakeip6" ] || log_ports "Detected fake-ip mode; bypassing port filter for ${fakeip4:+$fakeip4}${fakeip4:+${fakeip6:+ and }}${fakeip6:+$fakeip6}."
+	[ "$acl_mode" = all ] || log_ports "Loaded LAN access control (mode: $acl_mode)."
+	case "$cn_source" in
+		cached) log_ports 'Loaded cached mainland China address sets.' ;;
+		bundled) log_ports 'Loaded bundled mainland China address sets.' ;;
+		*) log_ports 'Could not load initial mainland China address sets.' ;;
+	esac
+	return 0
+)
+
+log_dnsmasq() {
+	logger -t singgate "$1"
+	if [ -f "$LOG_FILE" ]; then
+		printf '%s [dnsmasq] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG_FILE"
+	fi
+}
+
+fw4_tunnel_ready() {
+	nft list chain inet fw4 input 2>/dev/null | grep -Fq 'singgate tunnel input' &&
+		nft list chain inet fw4 forward 2>/dev/null | grep -Fq 'singgate tunnel'
+}
+
+wan_link_state() {
+	ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@.up'
+}
+
+boot() {
+	procd_lock
+	local defer_wan
+	if [ "$(wan_link_state)" != false ]; then
+		start "$@"
+		return $?
+	fi
+
+	: > "$BOOT_WAN_PENDING" || return 1
+	defer_wan=1
+	rc_procd : || {
+		rm -f "$BOOT_WAN_PENDING"
+		return 1
+	}
+	defer_wan=
+	log_ports 'Waiting for WAN before starting sing-box.'
+	# Cover WAN coming up before procd registered the trigger.
+	wan_online "$@"
+}
+
+wan_online() {
+	procd_lock
+	[ -f "$BOOT_WAN_PENDING" ] && [ "$(wan_link_state)" = true ] || return 0
+	start "$@"
 }
 
 start_service() {
-	local err esc work_dir
-
-	prepare_log || return 1
-
-	[ -s "$CONF_FILE" ] || {
-		printf '%s\n' "config file $CONF_FILE is missing or empty" >> "$LOG_FILE"
-		return 1
-	}
-
+	local enabled
 	config_load singgate
-	config_get work_dir main work_dir "$DEFAULT_WORK_DIR"
-	mkdir -p "$work_dir"
+	config_get_bool enabled config enabled 0
+	[ "$enabled" = 1 ] || return 0
 
-	# The config usually holds credentials; keep it private.
-	chmod 0600 "$CONF_FILE"
-
-	err="$(validate_config "$CONF_FILE" "$work_dir" 2>&1)" || {
-		esc="$(printf '\033')"
-		err="$(printf '%s' "$err" | sed "s/${esc}\[[0-9;]*m//g")"
-		printf '%s\n' "config check failed: $err" >> "$LOG_FILE"
+	start_failed=1
+	rm -f "$BOOT_WAN_PENDING"
+	prepare_log && : > "$LOG_FILE" && : > "$CORE_LOG_FILE" || return 1
+	if [ ! -x "$CORE" ] || [ ! -s "$CONFIG" ]; then
+		printf '%s\n' "Missing sing-box executable or configuration at $CONFIG." >> "$LOG_FILE"
 		return 1
-	}
+	fi
 
+	if ! prepare_runtime_config "$CONFIG" "$RUNTIME_CONFIG" 2>>"$LOG_FILE"; then
+		log_ports 'Could not generate the runtime JSON. Check that the configuration has a single tun inbound.'
+		return 1
+	fi
+	if ! fw4_tunnel_ready && ! { fw4 reload && fw4_tunnel_ready; }; then
+		log_ports 'Could not install the fw4 tunnel input and forwarding rules. Check that auto_includes is enabled.'
+		return 1
+	fi
 	procd_open_instance main
-	procd_set_param command /bin/sh -c 'log="$1"; shift; exec "$@" >> "$log" 2>&1' \
-		singgate "$LOG_FILE" "$PROG" run -c "$CONF_FILE" -D "$work_dir"
-	procd_set_param file "$CONF_FILE"
-	procd_set_param respawn 3600 5 5
+	procd_set_param command /bin/sh -c 'log="$1"; shift; exec >> "$log" 2>&1; /etc/init.d/singgate post_up "$$" </dev/null >/dev/null 2>&1 & exec "$@"' \
+		singgate "$CORE_LOG_FILE" "$CORE" run -D "$WORKDIR" -c "$RUNTIME_CONFIG"
+	procd_set_param respawn 3600 5 3
+	procd_set_param term_timeout 8
 	procd_set_param limits nofile="1000000 1000000"
 	procd_close_instance
 
 	procd_open_instance log_maintenance
-	procd_set_param command /bin/sh /usr/libexec/singgate-log "$LOG_DIR"
-	procd_set_param respawn 3600 5 5
+	procd_set_param command /bin/sh -c '
+		while sleep 180; do
+			for f in "$1" "$2"; do
+				[ -f "$f" ] && [ "$(wc -c < "$f")" -ge 65536 ] && : > "$f"
+			done
+		done
+	' singgate-log "$LOG_FILE" "$CORE_LOG_FILE"
+	procd_set_param respawn 3600 5 3
 	procd_close_instance
+	start_failed=
 }
 
-# Use the first dnsmasq instance, like CS-B.
-dnsmasq_dropin() {
-	local section dir
-	section="$(uci -q show 'dhcp.@dnsmasq[0]' | sed -n '1s/^dhcp\.\([^=]*\)=dnsmasq$/\1/p')"
-	[ -n "$section" ] || return 1
-	dir="$(sed -n 's/^conf-dir=//p' "/tmp/etc/dnsmasq.conf.$section" | head -n 1)"
-	dir="${dir%%,*}"
-	[ -n "$dir" ] && [ -d "$dir" ] || return 1
-	printf '%s\n' "$dir/singgate.conf"
+main_pid() {
+	ubus call service list '{"name":"singgate"}' |
+		jsonfilter -e '@.singgate.instances.main.pid'
 }
 
-log_dnsmasq() {
-	printf '%s [dnsmasq] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG_FILE"
+restart() {
+	procd_lock
+	local old_pid attempt
+	old_pid="$(main_pid)"
+	log_ports "Stopping previous sing-box instance (PID ${old_pid:-none})."
+	stop "$@" || return 1
+	log_ports "Waiting for previous sing-box instance and $TUN_DEVICE to exit."
+
+	attempt=1
+	while [ "$attempt" -le 9 ]; do
+		if { [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; } &&
+			! ip link show dev "$TUN_DEVICE" >/dev/null 2>&1; then
+			log_ports "Previous sing-box instance released $TUN_DEVICE. Starting again."
+			start "$@"
+			return $?
+		fi
+		[ "$attempt" = 9 ] || sleep 1
+		attempt=$((attempt + 1))
+	done
+	log_ports "Previous sing-box instance did not release $TUN_DEVICE."
+	return 1
+}
+
+singbox_dns_ready() {
+	local dns_port="$1" pid attempt hex
+	hex="$(printf '%04X' "$dns_port")"
+	log_dnsmasq "Waiting for sing-box DNS on port $dns_port (PID $$)."
+	for attempt in 1 2 3 4; do
+		pid="$(main_pid)"
+		if [ -n "$pid" ] && [ "$(cat "$ROUTING_READY" 2>/dev/null)" = "$pid" ] &&
+			cat /proc/net/udp /proc/net/udp6 2>/dev/null | awk -v hex=":$hex" '
+			$4 == "07" && ($2 == "0100007F" hex || $2 == "7F000001" hex ||
+			 $2 == "00000000" hex || $2 == "00000000000000000000000000000000" hex) { found = 1 }
+			END { exit !found }'; then
+			log_dnsmasq "sing-box DNS listener ready on attempt $attempt (sing-box PID $pid)."
+			return 0
+		fi
+		[ "$attempt" = 4 ] || sleep 1
+	done
+	return 1
+}
+
+dnsmasq_upstream_conflict() {
+	local config="$1" dir="$2" dropin="$3" file
+	{
+		printf '%s\n' "$config" "$dir"/*
+		sed -n 's/^conf-file=//p' "$config"
+	} | while IFS= read -r file; do
+		case "$file" in
+			"$dropin"|*~|*/\#*\#) continue ;;
+		esac
+		[ -f "$file" ] || continue
+		# A bare address or /#/ applies to every domain.
+		if grep -Eq '^[[:space:]]*server[[:space:]]*=[[:space:]]*([^/[:space:]]|/#/)' "$file"; then
+			printf '%s\n' "$file"
+			break
+		fi
+	done
 }
 
 service_started() {
-	local dropin dns_port
-	procd_running singgate main || {
-		log_dnsmasq 'Cannot enable forwarding: the SingGate main instance is not running.'
-		return 1
-	}
-	dns_port="$(strip_hash_comments "$CONF_FILE" | jsonfilter -q -e '@.inbounds[@.tag="dns-in"].listen_port')"
-	case "$dns_port" in
-		''|*[!0-9]*|??????*) dns_port=0 ;;
+	[ -z "${start_failed:-}" ] || return 1
+}
+
+start_dnsmasq() {
+	local section config dir dropin conflict DNS_PORT FAKEIP4 FAKEIP6
+	inspect_config "$CONFIG"
+	section="$(uci -q show 'dhcp.@dnsmasq[0]' | sed -n '1s/^dhcp\.\([^=]*\)=dnsmasq$/\1/p')"
+	config="/tmp/etc/dnsmasq.conf.$section"
+	dir="$(sed -n 's/^conf-dir=//p' "$config" 2>/dev/null | head -n 1)"
+	case "$dir" in
+		/*,*) dir= ;;
+		/*) dir="$(readlink -f "$dir" 2>/dev/null)" ;;
+		*) dir= ;;
 	esac
-	if [ "$dns_port" -lt 1 ] || [ "$dns_port" -gt 65535 ]; then
-		log_dnsmasq 'Skipping forwarding: dns-in.listen_port must specify one port from 1 to 65535.'
-		return 0
-	fi
-	dropin="$(dnsmasq_dropin)" || {
-		log_dnsmasq 'Cannot enable forwarding: dnsmasq configuration directory was not found.'
-		return 1
-	}
-	printf '%s\n' no-resolv "server=127.0.0.1#$dns_port" 2>> "$LOG_FILE" > "$dropin" || {
-		log_dnsmasq 'Cannot enable forwarding: failed to write the configuration fragment.'
-		return 1
-	}
-	if /etc/init.d/dnsmasq restart >> "$LOG_FILE" 2>&1; then
-		log_dnsmasq "Forwarding to 127.0.0.1#$dns_port enabled."
+	case "$dir" in /tmp/*) ;; *) dir= ;; esac
+	dropin="$dir/singgate.conf"
+
+	if [ ! -x "$DNSMASQ_INIT" ] || [ ! -d "$dir" ]; then
+		log_dnsmasq 'Skipping DNS forwarding: no supported dnsmasq configuration directory.'
+	elif conflict="$(dnsmasq_upstream_conflict "$config" "$dir" "$dropin")" && [ -n "$conflict" ]; then
+		log_dnsmasq "Skipping DNS forwarding: existing upstream in $conflict."
+	elif ! singbox_dns_ready "$DNS_PORT"; then
+		log_dnsmasq "Skipping DNS forwarding: sing-box has no local DNS listener on port $DNS_PORT."
+	elif printf '%s\n' no-resolv "server=127.0.0.1#$DNS_PORT" > "$dropin" &&
+		printf '%s\n' "$dropin" > "$DNSMASQ_STATE" &&
+		"$DNSMASQ_INIT" restart; then
+		log_dnsmasq "dnsmasq forwarding enabled on 127.0.0.1:$DNS_PORT."
 	else
-		log_dnsmasq 'Cannot enable forwarding: dnsmasq restart failed.'
+		log_dnsmasq 'Could not enable dnsmasq forwarding. Restoring the original upstream.'
+		restore_dnsmasq
+	fi
+	return 0
+}
+
+stop_service() {
+	case "${action:-}" in
+		stop|restart|reload|shutdown)
+			rm -f "$BOOT_WAN_PENDING" "$RUNTIME_CONFIG"
+			stop_routing
+			;;
+	esac
+	if [ "${action:-}" = stop ]; then
+		rm -f "$UPGRADE_RUNNING"
+		if [ "$opkg_upgrade" ] && procd_running singgate main; then
+			: > "$UPGRADE_RUNNING" || logger -t singgate 'Could not record running state for package upgrade.'
+		fi
+	fi
+	restore_dnsmasq
+	if [ "${action:-}" = stop ]; then
+		: > "$LOG_FILE" 2>/dev/null
+		: > "$CORE_LOG_FILE" 2>/dev/null
+	fi
+}
+
+restore_dnsmasq() {
+	local dropin
+	dropin="$(cat "$DNSMASQ_STATE" 2>/dev/null)" || return 0
+	case "$dropin" in
+		/tmp/*/singgate.conf) ;;
+		*) return 1 ;;
+	esac
+	if rm -f "$dropin" && "$DNSMASQ_INIT" restart; then
+		rm -f "$DNSMASQ_STATE"
+		log_dnsmasq 'Original dnsmasq upstream restored.'
+	else
+		log_dnsmasq 'Could not restore the original dnsmasq upstream.'
 		return 1
 	fi
 }
 
-stop_service() {
-	local dropin
-	dropin="$(dnsmasq_dropin)" || return 0
-	[ -f "$dropin" ] || return 0
-	rm -f "$dropin" 2>> "$LOG_FILE" || {
-		log_dnsmasq 'Cannot disable forwarding: failed to remove the configuration fragment.'
-		return 1
-	}
-	if /etc/init.d/dnsmasq restart >> "$LOG_FILE" 2>&1; then
-		log_dnsmasq 'Forwarding to SingGate disabled.'
+reload_service() {
+	local enabled
+	config_load singgate
+	config_get_bool enabled config enabled 0
+	if [ "$enabled" = 1 ]; then
+		restart && { /etc/init.d/singgate enabled || /etc/init.d/singgate enable; }
 	else
-		log_dnsmasq 'Cannot disable forwarding: dnsmasq restart failed.'
-		return 1
+		/etc/init.d/singgate enabled && /etc/init.d/singgate disable
+		stop
 	fi
 }
 
 service_triggers() {
-	procd_add_interface_trigger "interface.*.up" wan /etc/init.d/singgate restart
+	procd_add_reload_trigger "singgate"
+	[ -z "${start_failed:-}" ] || return 0
+	local command=restart
+	[ "${defer_wan:-}" != 1 ] || command=wan_online
+	procd_add_interface_trigger "interface.*.up" wan /etc/init.d/singgate "$command"
 }

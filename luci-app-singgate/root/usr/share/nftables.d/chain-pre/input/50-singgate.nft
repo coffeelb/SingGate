@@ -1,0 +1,1 @@
+iifname "singgate0" meta l4proto tcp counter accept comment "singgate tunnel input"

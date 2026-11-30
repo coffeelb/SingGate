@@ -1,84 +1,32 @@
-# luci-app-singgate
+minimal LuCI app for sing-box: service control + raw JSON config editor
 
-A minimal LuCI app for [sing-box](https://sing-box.sagernet.org/): service control and a raw JSON
-config editor. There is no GUI abstraction over sing-box's options; you edit sing-box's own JSON.
+## Firewall and TUN
 
-## Features
+SingGate uses its own nftables table and policy routes. Provide a sing-box
+JSON/JSONC configuration containing a single `tun` inbound. The app keeps the
+saved JSON intact and generates a runtime copy at `/var/run/singgate.json` with
+interface `singgate0`, `auto_route` and `auto_redirect` disabled,
+`route.default_mark` set to `0x08000000`, and optional Zashboard (`clash_api`)
+settings managed from LuCI.
 
-- **Status**: running state, PID, sing-box version, start/stop/restart, start on boot, recent log.
-  **Clear log** empties only the SingGate log file. New entries appear without restarting the service.
-- **Configuration**: edit `/etc/singgate/config.json` in the browser. Every check and save runs
-  `sing-box check` with the real binary, so comments and version-specific rules are handled by
-  sing-box itself. An invalid config is never saved.
+The `ports` list in `/etc/config/singgate` selects LAN TCP/UDP ports.
+Router-originated TCP/UDP is also eligible for interception (DHCPv4/DHCPv6
+client traffic is exempted; router-originated VPN clients such as WireGuard can
+set packet mark `0x08000000` to bypass SingGate). Private and local
+destinations, inbound port forwards, and mainland China destinations are
+bypassed.
 
-## Design
+SingGate uses route table and priority `10901`, packet mark bits `0x10000000`
+and `0x08000000`, default panel port `9091`, default DNS inbound port `1054`,
+and firewall4's automatic includes. These defaults are separated from MimoGate
+(`mimogate0`, table `10900`, marks `0x40000000`/`0x20000000`, panel `9090`,
+DNS `1053`) so both packages can coexist on the same router.
 
-- The views call `/etc/init.d/singgate` and query the sing-box version through rpcd.
-- One optional UCI setting, `work_dir` in `/etc/config/singgate` (default `/etc/singgate`):
-  the directory passed to sing-box as `-D`. Both the init script and the Check/Save button read it,
-  so validation and the running service resolve relative paths the same way. Set it to
-  `/var/run/singgate` to keep cache files and downloaded rule sets off flash (they are lost on
-  reboot). Restart the service after changing it.
-- The init script (procd) validates the config before starting and logs the reason if it fails.
-- The default config is a TUN inbound with `auto_route` + `auto_redirect` and a `direct` outbound,
-  i.e. traffic is captured but passed through unchanged. sing-box's `auto_redirect` inserts its own
-  nftables rules (including the fw4 compatibility rules), so this app contains no firewall code.
-- The config file is kept at mode 0600 because it usually holds credentials.
+SingGate loads a cached mainland China IPv4/IPv6 list (`/etc/singgate/cn.nft`)
+when present, or falls back to the bundled snapshot. Manual updates in LuCI
+download `geoip-cn.srs` from `SagerNet/sing-geoip`, decompile it via
+`sing-box rule-set decompile`, validate the resulting nftables sets, and save
+the cache for the next restart.
 
-## Hysteria2 outbound example
-
-In `/etc/singgate/config.json`, replace the existing `main-out` selector in `outbounds` with the object
-below. Keep `direct-out` in the list for the direct routing rules.
-
-```json
-{
-  "type": "hysteria2",
-  "tag": "main-out",
-  "server": "1.2.3.4",
-  "server_port": 443,
-  "password": "123456",
-  "up_mbps": 80,
-  "down_mbps": 80,
-  "tls": {
-    "enabled": true,
-    "server_name": "123.abc.com"
-  }
-}
-```
-
-Replace `server`, `server_port`, `password`, and `tls.server_name` with your node's settings. Adjust
-`up_mbps` and `down_mbps` for your connection. In LuCI, click **Check**, then **Save and restart**.
-See the [sing-box Hysteria2 outbound documentation](https://sing-box.sagernet.org/configuration/outbound/hysteria2/).
-
-## Requirements
-
-- OpenWrt / ImmortalWrt with fw4 and JS-based LuCI.
-- sing-box 1.14.x (the default config was checked with `sing-box check` on 1.14.4).
-- Packages: `sing-box`, `firewall4`, `kmod-tun`, `kmod-nft-queue`, `kmod-nfnetlink-queue`.
-
-## Installation notes
-
-- `root/etc/init.d/singgate` must be mode 755. `luci.mk` copies `root/` preserving modes, and an
-  archive extracted on Windows loses the executable bit, so run `chmod 755` on it before building.
-
-## Build
-
-Put this directory under `package/` (or in a custom feed) of an OpenWrt SDK / source tree:
-
-```sh
-make package/luci-app-singgate/compile V=s
-```
-
-## Notes
-
-- SingGate writes to the fixed path `/var/log/singgate/singgate.log` in RAM. The status page shows
-  the full current log. While SingGate runs, it checks the log every 180 seconds and clears it at
-  64 KiB or more. Logs can temporarily exceed this threshold between checks. Rebooting clears
-  this file.
-- Remove `log.output` from the sing-box JSON. SingGate manages its log path and leaves the JSON
-  unchanged when validation fails.
-- Status: only syntax-checked and validated against sing-box here. Not yet tested on a router.
-
-## License
-
-GPL-3.0-only
+The bundled `cn.nft` is generated from `SagerNet/sing-geoip` (`rule-set`
+branch, `geoip-cn.srs`) and is distributed under GPL-3.0 (see `LICENSE`).
