@@ -37,7 +37,6 @@ CORE=/usr/bin/sing-box
 WORKDIR=/etc/singgate
 CONFIG="$WORKDIR/config.json"
 CONFIG_HELPER=/usr/share/singgate/config-helper.uc
-PANEL_UI_URL=https://github.com/Zephyruso/zashboard/releases/latest/download/dist-no-fonts.zip
 DEFAULT_PORTS_CONFIG=/usr/share/singgate/proxy-ports.default
 LOG_DIR=/var/log/singgate
 LOG_FILE="$LOG_DIR/singgate.log"
@@ -192,7 +191,6 @@ prepare_runtime_config() (
 	PANEL_ENABLED="$panel_enabled" \
 	PANEL_PORT="$panel_port" \
 	PANEL_SECRET="$panel_secret" \
-	PANEL_UI_URL="$PANEL_UI_URL" \
 		ucode "$CONFIG_HELPER" prepare "$1" "$2"
 )
 

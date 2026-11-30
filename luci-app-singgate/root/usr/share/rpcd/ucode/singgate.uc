@@ -49,8 +49,12 @@ function readBundledCnDate() {
 	const head = fs.readfile(cnBundled, 512);
 	if (head == null)
 		return null;
-	const m = match(head, /^#[ \t]*updated:[ \t]*([0-9]{4}-[0-9]{2}-[0-9]{2})/m);
-	return m ? m[1] : null;
+	for (let line in split(head, '\n')) {
+		const m = match(line, /^#[ \t]*updated:[ \t]*([0-9]{4}-[0-9]{2}-[0-9]{2})/);
+		if (m)
+			return m[1];
+	}
+	return null;
 }
 
 function validateConfig(source, runtime, done) {

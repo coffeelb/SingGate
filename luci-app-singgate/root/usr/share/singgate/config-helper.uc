@@ -147,7 +147,6 @@ function cmdPrepare(src, dst) {
 	const panelEnabled = getenv('PANEL_ENABLED') == '1';
 	const panelPort = getenv('PANEL_PORT') || '9091';
 	const panelSecret = getenv('PANEL_SECRET') || '';
-	const panelUrl = getenv('PANEL_UI_URL') || '';
 
 	tunInbound.interface_name = tunDev;
 	tunInbound.auto_route = false;
@@ -160,12 +159,14 @@ function cmdPrepare(src, dst) {
 	if (panelEnabled) {
 		if (type(cfg.experimental) != 'object')
 			cfg.experimental = {};
-		cfg.experimental.clash_api = {
+		const clashApi = {
 			external_controller: '0.0.0.0:' + panelPort,
 			secret: panelSecret,
-			external_ui: 'ui',
-			external_ui_download_url: panelUrl
+			external_ui: 'ui'
 		};
+		if (type(cfg.route.final) == 'string' && length(cfg.route.final))
+			clashApi.external_ui_download_detour = cfg.route.final;
+		cfg.experimental.clash_api = clashApi;
 	} else if (type(cfg.experimental) == 'object') {
 		delete cfg.experimental.clash_api;
 	}

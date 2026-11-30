@@ -254,8 +254,8 @@ msgstr "用于验证面板 API 访问，建议修改为自定义密钥。"
 msgid "Open Panel"
 msgstr "打开面板"
 
-msgid "Open Zashboard"
-msgstr "打开 Zashboard"
+msgid "Open Dashboard"
+msgstr "打开面板"
 
 msgid "Reject QUIC"
 msgstr "拒绝 QUIC"
