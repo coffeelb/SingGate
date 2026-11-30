@@ -10,7 +10,7 @@ a sing-box JSON/JSONC configuration containing either a single `tproxy` inbound
 inbound. SingGate automatically detects the mode and configures nftables and
 policy routing accordingly (`tproxy to :<port>` + `local default dev lo` for
 TProxy, `singgate0` for TUN). The app keeps the saved JSON intact and generates
-a runtime copy at `/var/run/singgate.json` with `route.default_mark` set to
+a runtime copy at `/var/run/singgate/singgate.json` with `route.default_mark` set to
 `0x08000000` and optional native `api` service with official
 `sing-box-dashboard` (`/dashboard/`) managed from LuCI.
 

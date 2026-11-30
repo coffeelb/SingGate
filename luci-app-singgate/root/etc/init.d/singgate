@@ -49,12 +49,18 @@ TUN_DEVICE=singgate0
 ROUTE_TABLE=10901
 TUN_MARK=0x10000000
 CORE_MARK=0x08000000
-RUNTIME_CONFIG=/var/run/singgate.json
+RUN_DIR=/var/run/singgate
+RUNTIME_CONFIG="$RUN_DIR/singgate.json"
 ROUTING_READY=/var/run/singgate-routing.pid
 BOOT_WAN_PENDING=/var/run/singgate-boot-wan
 CN_CACHE="$WORKDIR/cn.nft"
 CN_DEFAULT=/usr/share/singgate/cn.nft
 CN_URL=https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs
+
+prepare_run_dir() (
+	umask 077
+	mkdir -p "$RUN_DIR" && chmod 0700 "$RUN_DIR"
+)
 
 prepare_log() (
 	umask 077
@@ -202,6 +208,7 @@ load_settings() {
 prepare_runtime_config() (
 	umask 077
 	local panel_enabled panel_port panel_secret quic_reject ipv6_support direct_dns
+	prepare_run_dir || return 1
 	load_settings
 	TUN_DEVICE="$TUN_DEVICE" \
 	CORE_MARK="$((CORE_MARK))" \

@@ -153,7 +153,7 @@
   "experimental": {
     "cache_file": {
       "enabled": true,
-      "path": "/var/run/singgate-cache.db",
+      "path": "/var/run/singgate/cache.db",
       "store_dns": true
     }
   }

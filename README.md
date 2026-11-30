@@ -12,7 +12,7 @@ Instead of bloated form-based node and rule generators, it focuses on **service 
 ## Highlights & Features
 
 - **Minimal & Non-Intrusive Raw JSON/JSONC**
-  - Preserves your saved `/etc/singgate/config.json` (including comments) intact and merges runtime overrides into `/var/run/singgate.json` via OpenWrt `ucode`, automatically setting `singgate0`, `auto_route: false`, `auto_redirect: false`, `route.default_mark`, and panel API settings.
+  - Preserves your saved `/etc/singgate/config.json` (including comments) intact and merges runtime overrides into `/var/run/singgate/singgate.json` via OpenWrt `ucode`, automatically setting `singgate0`, `auto_route: false`, `auto_redirect: false`, `route.default_mark`, and panel API settings.
 
 - **Dedicated nftables Transparent Proxy & Kernel-Level Split Routing (TUN & TProxy Auto-Detect)**
   - Automatically adapts between **TUN** (`type: "tun"`) and **TProxy** (`type: "tproxy"`) based on the inbound in your `config.json`, managing its own `table inet singgate` firewall rules and policy routing without relying on sing-box's `auto_route` / `auto_redirect` (no `kmod-nft-queue` required).
