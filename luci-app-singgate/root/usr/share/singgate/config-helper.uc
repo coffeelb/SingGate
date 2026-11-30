@@ -228,32 +228,12 @@ function validCidr6(s) {
 	return type(s) == 'string' && index(s, ':') >= 0 && match(s, /^[0-9a-fA-F:]+\/[0-9]+$/) != null;
 }
 
-function collectHijackDnsInbounds(rules, out) {
-	if (type(rules) != 'array')
-		return;
-	for (let rule in rules) {
-		if (type(rule) != 'object' || length(keys(rule)) != 2)
-			continue;
-		if (rule.action == 'hijack-dns' && rule.inbound != null) {
-			const list = type(rule.inbound) == 'array' ? rule.inbound : [ rule.inbound ];
-			for (let tag in list) {
-				if (type(tag) == 'string' && length(tag))
-					out[tag] = true;
-			}
-		}
-	}
-}
-
 function cmdInspect(src) {
 	const cfg = loadConfig(src);
 	let dnsPort = 0;
 	let proxyMode = 'tun';
 	let tproxyPort = 0;
 	let tproxyIpv6 = 1;
-
-	const dnsTags = {};
-	if (type(cfg.route) == 'object')
-		collectHijackDnsInbounds(cfg.route.rules, dnsTags);
 
 	if (type(cfg.inbounds) == 'array') {
 		for (let ib in cfg.inbounds) {
@@ -267,16 +247,6 @@ function cmdInspect(src) {
 			}
 			if (ib.tag == 'dns-in' && type(ib.listen_port) == 'int')
 				dnsPort = ib.listen_port;
-		}
-		if (!dnsPort) {
-			for (let ib in cfg.inbounds) {
-				if (type(ib) == 'object' && ib.type == 'direct' &&
-				    type(ib.tag) == 'string' && dnsTags[ib.tag] &&
-				    type(ib.listen_port) == 'int') {
-					dnsPort = ib.listen_port;
-					break;
-				}
-			}
 		}
 	}
 	if (dnsPort < 1 || dnsPort > 65535)

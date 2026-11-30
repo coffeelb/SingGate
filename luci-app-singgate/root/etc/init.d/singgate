@@ -380,8 +380,12 @@ install_routing() (
 	fi
 	local panel_enabled panel_port panel_secret quic_reject ipv6_support direct_dns quic_rule=
 	local PROXY_MODE TPROXY_PORT TPROXY_IPV6 DNS_PORT FAKEIP4 FAKEIP6 fakeip4= fakeip6= ip4_local_guard= ip6_local_guard=
+	local dnsmasq_port
 	load_settings
 	inspect_config "$RUNTIME_CONFIG"
+	dnsmasq_port="$(uci -q get 'dhcp.@dnsmasq[0].port')"
+	[ -n "$dnsmasq_port" ] || dnsmasq_port=53
+	case "$dnsmasq_port" in ''|*[!0-9]*) dnsmasq_port=0 ;; esac
 	fakeip4="$FAKEIP4"
 	fakeip6="$FAKEIP6"
 	[ -z "$fakeip4" ] || ip4_local_guard="ip daddr != $fakeip4 "
@@ -475,7 +479,7 @@ install_routing() (
 					ct direction reply return
 					fib daddr type { local, broadcast, multicast, anycast } return
 					${ip4_local_guard}ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
-					${ip6_local_guard}ip6 daddr { ::/128, ::1, fc00::/7, fe80::/10, ff00::/8 } return
+					${ip6_local_guard}ip6 daddr { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 } return
 					ip daddr @cn4 counter return
 					ip6 daddr @cn6 counter return
 					$ipv6_reject
@@ -487,7 +491,7 @@ install_routing() (
 					ct direction reply return
 					fib daddr type { local, broadcast, multicast, anycast } return
 					${ip4_local_guard}ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
-					${ip6_local_guard}ip6 daddr { ::/128, ::1, fc00::/7, fe80::/10, ff00::/8 } return
+					${ip6_local_guard}ip6 daddr { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 } return
 					ip daddr @cn4 counter return
 					ip6 daddr @cn6 counter return
 					$ipv6_reject
@@ -502,7 +506,7 @@ install_routing() (
 					ct direction reply return
 					fib daddr type { local, broadcast, multicast, anycast } return
 					${ip4_local_guard}ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return
-					${ip6_local_guard}ip6 daddr { ::/128, ::1, fc00::/7, fe80::/10, ff00::/8 } return
+					${ip6_local_guard}ip6 daddr { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 } return
 					ip daddr @cn4 counter return
 					ip6 daddr @cn6 counter return
 					$ipv6_reject
@@ -553,6 +557,38 @@ install_routing() (
 		cat <<-EOF
 				}
 		EOF
+		if [ "$DNS_PORT" -ge 1 ] && [ "$DNS_PORT" -le 65535 ] &&
+			[ "$dnsmasq_port" -ge 1 ] && [ "$dnsmasq_port" -le 65535 ]; then
+			cat <<-EOF
+				chain dns_hijack_do {
+					meta nfproto { ipv4, ipv6 } udp dport 53 counter redirect to :$dnsmasq_port
+					meta nfproto { ipv4, ipv6 } tcp dport 53 counter redirect to :$dnsmasq_port
+				}
+				chain dns_hijack {
+					type nat hook prerouting priority dstnat; policy accept;
+					iifname != { $lan_devs } return
+					fib daddr type local return
+					meta l4proto != { tcp, udp } return
+					th dport != 53 return
+			EOF
+			case "$acl_mode" in
+				bypass)
+					case "$acl_sets" in *'set acl_mac '*) printf '\t\tether saddr @acl_mac return\n' ;; esac
+					case "$acl_sets" in *'set acl_ip4 '*) printf '\t\tip saddr @acl_ip4 return\n' ;; esac
+					case "$acl_sets" in *'set acl_ip6 '*) printf '\t\tip6 saddr @acl_ip6 return\n' ;; esac
+					printf '\t\tgoto dns_hijack_do\n'
+					;;
+				proxy)
+					case "$acl_sets" in *'set acl_mac '*) printf '\t\tether saddr @acl_mac goto dns_hijack_do\n' ;; esac
+					case "$acl_sets" in *'set acl_ip4 '*) printf '\t\tip saddr @acl_ip4 goto dns_hijack_do\n' ;; esac
+					case "$acl_sets" in *'set acl_ip6 '*) printf '\t\tip6 saddr @acl_ip6 goto dns_hijack_do\n' ;; esac
+					;;
+				*)
+					printf '\t\tgoto dns_hijack_do\n'
+					;;
+			esac
+			printf '\t}\n'
+		fi
 		if [ "$acl_mode" = proxy ] || { [ "$acl_mode" = bypass ] && case "$acl_sets" in *'set acl_mac '*|*'set acl_ip4 '*) true ;; *) false ;; esac; }; then
 			acl_dns4=1
 		fi
