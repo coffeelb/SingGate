@@ -112,6 +112,10 @@
         "action": "sniff"
       },
       {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
         "ip_is_private": true,
         "action": "route",
         "outbound": "direct-out"
