@@ -232,7 +232,7 @@ function collectHijackDnsInbounds(rules, out) {
 	if (type(rules) != 'array')
 		return;
 	for (let rule in rules) {
-		if (type(rule) != 'object' || rule.invert === true || rule.type == 'logical')
+		if (type(rule) != 'object' || length(keys(rule)) != 2)
 			continue;
 		if (rule.action == 'hijack-dns' && rule.inbound != null) {
 			const list = type(rule.inbound) == 'array' ? rule.inbound : [ rule.inbound ];

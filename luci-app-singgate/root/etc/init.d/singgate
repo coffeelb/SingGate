@@ -357,6 +357,7 @@ install_routing() (
 	local ports lan_devs= listen_ifaces= dev family families=-4 ipv6_bypass= ipv6_reject= cn_file= cn_source= acl_mode=all acl_entries= acl_sets= macs= ip4s= ip6s=
 	log_ports "Waiting for routing lock (PID $$)."
 	routing_lock || return 1
+	[ -z "${1:-}" ] || kill -0 "$1" 2>/dev/null || return 1
 	log_ports "Routing lock acquired (PID $$)."
 	config_load singgate
 	config_get ports config ports ''
