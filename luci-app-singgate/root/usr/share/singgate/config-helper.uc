@@ -180,7 +180,10 @@ function cmdPrepare(src, dst) {
 			if (type(svc) != 'object' || svc.type != 'api')
 				push(kept, svc);
 		}
-		cfg.services = kept;
+		if (length(kept))
+			cfg.services = kept;
+		else
+			delete cfg.services;
 	}
 
 	if (panelEnabled) {
