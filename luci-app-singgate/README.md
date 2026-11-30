@@ -5,13 +5,32 @@ minimal LuCI app for sing-box: service control + raw JSON config editor
 SingGate uses its own nftables table and policy routes. Requires `sing-box >= 1.14`
 (recommended: the bundled `sing-box` `1.15.0-alpha.15` package) for native `api`
 service dashboard support and the default DNS/HTTP client configuration. Provide
-a sing-box JSON/JSONC configuration containing either a single `tun` inbound or
-a single `tproxy` inbound. SingGate automatically detects the mode and configures
-nftables and policy routing accordingly (`singgate0` for TUN, `tproxy to :<port>`
-+ `local default dev lo` for TProxy). The app keeps the saved JSON intact and
-generates a runtime copy at `/var/run/singgate.json` with `route.default_mark`
-set to `0x08000000` and optional native `api` service with official
+a sing-box JSON/JSONC configuration containing either a single `tproxy` inbound
+(default in `config.default.json`, TCP+UDP on port `7893`) or a single `tun`
+inbound. SingGate automatically detects the mode and configures nftables and
+policy routing accordingly (`tproxy to :<port>` + `local default dev lo` for
+TProxy, `singgate0` for TUN). The app keeps the saved JSON intact and generates
+a runtime copy at `/var/run/singgate.json` with `route.default_mark` set to
+`0x08000000` and optional native `api` service with official
 `sing-box-dashboard` (`/dashboard/`) managed from LuCI.
+
+To switch from the default `tproxy` inbound to `tun`, replace the `tproxy`
+object in `inbounds` with:
+
+```json
+{
+  "type": "tun",
+  "tag": "tun-in",
+  "interface_name": "singgate0",
+  "address": [
+    "172.19.0.1/30",
+    "fdfe:dcba:9876::1/126"
+  ],
+  "mtu": 9000,
+  "auto_route": false,
+  "auto_redirect": false
+}
+```
 
 The `ports` list in `/etc/config/singgate` selects LAN TCP/UDP ports.
 Router-originated TCP/UDP is also eligible for interception (DHCPv4/DHCPv6

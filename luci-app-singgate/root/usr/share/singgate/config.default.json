@@ -65,16 +65,10 @@
   },
   "inbounds": [
     {
-      "type": "tun",
-      "tag": "tun-in",
-      "interface_name": "singgate0",
-      "address": [
-        "172.19.0.1/30",
-        "fdfe:dcba:9876::1/126"
-      ],
-      "mtu": 9000,
-      "auto_route": false,
-      "auto_redirect": false
+      "type": "tproxy",
+      "tag": "tproxy-in",
+      "listen": "::",
+      "listen_port": 7893
     },
     {
       "type": "direct",
@@ -119,13 +113,6 @@
         "ip_is_private": true,
         "action": "route",
         "outbound": "direct-out"
-      },
-      {
-        "domain_suffix": [
-          "browserleaks.com"
-        ],
-        "action": "route",
-        "outbound": "main-out"
       },
       {
         "rule_set": [
