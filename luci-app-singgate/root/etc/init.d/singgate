@@ -681,26 +681,6 @@ wan_link_state() {
 	ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@.up'
 }
 
-boot() {
-	procd_lock
-	local defer_wan
-	if [ "$(wan_link_state)" != false ]; then
-		start "$@"
-		return $?
-	fi
-
-	: > "$BOOT_WAN_PENDING" || return 1
-	defer_wan=1
-	rc_procd : || {
-		rm -f "$BOOT_WAN_PENDING"
-		return 1
-	}
-	defer_wan=
-	log_ports 'Waiting for WAN before starting sing-box.'
-	# Cover WAN coming up before procd registered the trigger.
-	wan_online "$@"
-}
-
 wan_online() {
 	procd_lock
 	[ -f "$BOOT_WAN_PENDING" ] && [ "$(wan_link_state)" = true ] || return 0
@@ -716,8 +696,14 @@ start_service() {
 	start_failed=1
 	rm -f "$BOOT_WAN_PENDING"
 	prepare_log && : > "$LOG_FILE" && : > "$CORE_LOG_FILE" || return 1
+	if [ "$(wan_link_state)" = false ]; then
+		log_ports 'WAN interface is down; deferring sing-box startup until WAN is online.'
+		: > "$BOOT_WAN_PENDING"
+		start_failed=
+		return 0
+	fi
 	if [ ! -x "$CORE" ] || [ ! -s "$CONFIG" ]; then
-		printf '%s\n' "Missing sing-box executable or configuration at $CONFIG." >> "$LOG_FILE"
+		log_ports "Missing sing-box executable or configuration at $CONFIG."
 		return 1
 	fi
 
@@ -816,6 +802,7 @@ dnsmasq_upstream_conflict() {
 
 service_started() {
 	[ -z "${start_failed:-}" ] || return 1
+	[ ! -f "$BOOT_WAN_PENDING" ] || wan_online
 }
 
 start_dnsmasq() {
@@ -922,6 +909,6 @@ reload_service() {
 service_triggers() {
 	procd_add_reload_trigger "singgate"
 	[ -z "${start_failed:-}" ] || return 0
-	[ "${defer_wan:-}" = 1 ] || return 0
+	[ -f "$BOOT_WAN_PENDING" ] || return 0
 	procd_add_interface_trigger "interface.update" wan /etc/init.d/singgate wan_online
 }
