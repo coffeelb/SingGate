@@ -922,7 +922,6 @@ reload_service() {
 service_triggers() {
 	procd_add_reload_trigger "singgate"
 	[ -z "${start_failed:-}" ] || return 0
-	local command=restart
-	[ "${defer_wan:-}" != 1 ] || command=wan_online
-	procd_add_interface_trigger "interface.*.up" wan /etc/init.d/singgate "$command"
+	[ "${defer_wan:-}" = 1 ] || return 0
+	procd_add_interface_trigger "interface.update" wan /etc/init.d/singgate wan_online
 }
