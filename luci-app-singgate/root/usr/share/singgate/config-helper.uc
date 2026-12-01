@@ -203,7 +203,9 @@ function cmdPrepare(src, dst) {
 			enabled: true,
 			path: 'dashboard'
 		};
-		if (!cfg.route.default_http_client && type(cfg.route.final) == 'string' && length(cfg.route.final))
+		if (type(cfg.route.default_http_client) == 'string' && length(cfg.route.default_http_client))
+			dashboard.http_client = cfg.route.default_http_client;
+		else if (type(cfg.route.final) == 'string' && length(cfg.route.final))
 			dashboard.http_client = { detour: cfg.route.final };
 		push(cfg.services, {
 			type: 'api',
