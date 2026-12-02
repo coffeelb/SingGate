@@ -222,7 +222,7 @@ return view.extend({
 				])
 			]),
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', _('SingGate Logs')),
+				E('h3', _('Runtime logs')),
 				E('div', { 'class': 'cbi-section-node', 'style': 'padding: 1em' }, [
 					E('div', { 'class': 'singgate-log-toolbar' }, [
 						E('div', { 'class': 'singgate-log-tabs' }, tabBtns),
