@@ -9,7 +9,7 @@
         "tag": "main-dns",
         "detour": "main-out",
         "type": "https",
-        "server": "dns.google",
+        "server": "8.8.8.8",
         "path": "/dns-query"
       },
       {
