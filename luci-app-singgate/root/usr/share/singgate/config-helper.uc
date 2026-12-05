@@ -163,6 +163,8 @@ function cmdPrepare(src, dst) {
 			if (!hasTcp || !hasUdp)
 				fail('tproxy inbound must accept both tcp and udp (omit "network").');
 		}
+		if (tproxyInbound.listen == null || tproxyInbound.listen == '')
+			tproxyInbound.listen = '::';
 	}
 
 	const tunDev = getenv('TUN_DEVICE') || 'singgate0';
