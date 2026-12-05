@@ -230,15 +230,15 @@ validate_cn_nft() {
 
 update_cn() (
 	umask 077
-	local tmp_dir raw_srs decompiled staged
-	mkdir -p "$WORKDIR" || return 1
+	local tmp_dir raw_srs decompiled staged current target_tmp=
+	prepare_run_dir || return 1
 	if [ ! -x "$CORE" ]; then
 		log_ports 'sing-box core was not found.'
 		echo 'sing-box core was not found.' >&2
 		return 1
 	fi
-	tmp_dir="$(mktemp -d "$WORKDIR/.cn-upd.XXXXXX")" || return 1
-	trap 'rm -rf "$tmp_dir"' EXIT
+	tmp_dir="$(mktemp -d "$RUN_DIR/.cn-upd.XXXXXX")" || return 1
+	trap 'rm -rf "$tmp_dir"; [ -z "$target_tmp" ] || rm -f "$target_tmp"' EXIT
 	raw_srs="$tmp_dir/geoip-cn.srs"
 	decompiled="$tmp_dir/geoip-cn.json"
 	staged="$tmp_dir/cn.nft"
@@ -257,12 +257,15 @@ update_cn() (
 		echo 'Downloaded mainland China address list is invalid.' >&2
 		return 1
 	fi
-	if [ -f "$CN_CACHE" ] && cmp -s "$staged" "$CN_CACHE"; then
-		log_ports 'Mainland China address cache is already up to date.'
+	current="$CN_CACHE"
+	[ -s "$current" ] || current="$CN_DEFAULT"
+	if [ -s "$current" ] && sed '/^#/d' "$staged" > "$tmp_dir/new" && sed '/^#/d' "$current" > "$tmp_dir/cur" && cmp -s "$tmp_dir/new" "$tmp_dir/cur"; then
+		log_ports 'Mainland China address list is already up to date.'
 		printf '%s\n' unchanged
 		return 0
 	fi
-	if mv -f "$staged" "$CN_CACHE"; then
+	if mkdir -p "$WORKDIR" && target_tmp="$(mktemp "$WORKDIR/.cn.XXXXXX")" && cp "$staged" "$target_tmp" && mv -f "$target_tmp" "$CN_CACHE"; then
+		target_tmp=
 		log_ports 'Saved mainland China address cache. Restart SingGate to apply it.'
 		printf '%s\n' updated
 	else
