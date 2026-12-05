@@ -1,6 +1,7 @@
 'use strict';
 
 import * as fs from 'fs';
+import { cursor } from 'uci';
 import { connect } from 'ubus';
 
 const bus = connect();
@@ -87,6 +88,7 @@ function status(_, reply) {
 			ok: true,
 			running: !!instance?.running,
 			pid: instance?.running ? instance.pid : null,
+			enabled: cursor().get('singgate', 'config', 'enabled') == '1',
 			installed: fs.access(core, 'x'),
 			configured: !!fs.stat(config)?.size,
 			cn_cached: !!cnStat?.size,
