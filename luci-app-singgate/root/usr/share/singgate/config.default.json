@@ -68,7 +68,7 @@
       "type": "tproxy",
       "tag": "tproxy-in",
       "listen": "::",
-      "listen_port": 7893
+      "listen_port": 7894
     },
     {
       "type": "direct",

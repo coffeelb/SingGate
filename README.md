@@ -70,7 +70,7 @@ make package/singgate/luci-app-singgate/compile V=s
 ## Quick Start
 
 1. Open LuCI and navigate to **Services -> SingGate -> Config**.
-2. Click **Load default config** (uses **TProxy** TCP+UDP on port `7893` by default, or paste your own sing-box JSON/JSONC configuration with a single `tproxy` or `tun` inbound), fill in your proxy outbound settings, then click **Check** and **Save**.
+2. Click **Load default config** (uses **TProxy** TCP+UDP on port `7894` by default, or paste your own sing-box JSON/JSONC configuration with a single `tproxy` or `tun` inbound), fill in your proxy outbound settings, then click **Check** and **Save**.
 3. Go to **Settings**, enable **Proxy switch**, and click **Save & Apply** to start SingGate.
 4. Use **Logs** to run Baidu/Google connectivity checks and monitor **SingGate log** and **sing-box log**.
 

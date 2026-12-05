@@ -6,7 +6,7 @@ SingGate uses its own nftables table and policy routes. Requires `sing-box >= 1.
 (recommended: the bundled `sing-box` `1.15.0-alpha.15` package) for native `api`
 service dashboard support and the default DNS/HTTP client configuration. Provide
 a sing-box JSON/JSONC configuration containing either a single `tproxy` inbound
-(default in `config.default.json`, TCP+UDP on port `7893`) or a single `tun`
+(default in `config.default.json`, TCP+UDP on port `7894`) or a single `tun`
 inbound. SingGate automatically detects the mode and configures nftables and
 policy routing accordingly (`tproxy to :<port>` + `local default dev lo` for
 TProxy, `singgate0` for TUN). The app keeps the saved JSON intact and generates
