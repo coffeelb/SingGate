@@ -84,11 +84,13 @@ function status(_, reply) {
 
 		const instance = state?.singgate?.instances?.main;
 		const cnStat = fs.stat(cnCache);
+		const uci = cursor();
 		reply({
 			ok: true,
 			running: !!instance?.running,
 			pid: instance?.running ? instance.pid : null,
-			enabled: cursor().get('singgate', 'config', 'enabled') == '1',
+			enabled: uci.get('singgate', 'config', 'enabled') == '1',
+			panel_enabled: uci.get('singgate', 'config', 'panel_enabled') == '1',
 			installed: fs.access(core, 'x'),
 			configured: !!fs.stat(config)?.size,
 			cn_cached: !!cnStat?.size,
