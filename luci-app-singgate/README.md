@@ -32,12 +32,11 @@ object in `inbounds` with:
 }
 ```
 
-The `ports` list in `/etc/config/singgate` selects LAN TCP/UDP ports.
-Router-originated TCP/UDP is also eligible for interception (DHCPv4/DHCPv6
-client traffic is exempted; router-originated VPN clients such as WireGuard can
-set packet mark `0x08000000` to bypass SingGate). Private and local
-destinations, inbound port forwards, and mainland China destinations are
-bypassed.
+The `ports` list in `/etc/config/singgate` selects LAN and router-originated
+TCP/UDP ports (DHCPv4/DHCPv6 client traffic and real-IP NTP on UDP 123 are
+always exempted; router-originated VPN clients such as WireGuard can also set
+packet mark `0x08000000` to bypass SingGate). Private and local destinations,
+inbound port forwards, and mainland China destinations are bypassed.
 
 SingGate uses route table and priority `10901`, packet mark bits `0x10000000`
 and `0x08000000`, default panel port `9091`, default DNS inbound port `1054`,
