@@ -27,6 +27,6 @@ fi
 
 uci -q set singgate.config.enabled='0'
 uci -q commit singgate
-/etc/init.d/singgate disable 2>/dev/null
+/etc/init.d/singgate enable 2>/dev/null
 
 exit 0
