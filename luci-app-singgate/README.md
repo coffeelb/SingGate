@@ -3,7 +3,7 @@ minimal LuCI app for sing-box: service control + raw JSON config editor
 ## Firewall, TUN, and TProxy
 
 SingGate uses its own nftables table and policy routes. Requires `sing-box >= 1.14`
-(recommended: the bundled `sing-box` `1.15.0-alpha.15` package) for native `api`
+(recommended: the bundled `sing-box` `1.15.0-alpha.17` package) for native `api`
 service dashboard support and the default DNS/HTTP client configuration. Provide
 a sing-box JSON/JSONC configuration containing either a single `tproxy` inbound
 (default in `config.default.json`, TCP+UDP on port `7894`) or a single `tun`

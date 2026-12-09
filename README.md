@@ -37,7 +37,7 @@ Instead of bloated form-based node and rule generators, it focuses on **service 
 ```text
 .
 ├── luci-app-singgate/   # SingGate LuCI app (depends on luci-base, sing-box, kmod-tun, firewall4, ca-bundle)
-└── sing-box/            # OpenWrt package for sing-box v1.15.0-alpha.15
+└── sing-box/            # OpenWrt package for sing-box v1.15.0-alpha.17
 ```
 
 ---
@@ -45,7 +45,7 @@ Instead of bloated form-based node and rule generators, it focuses on **service 
 ## Requirements & Build
 
 - OpenWrt / ImmortalWrt with `firewall4` (`nftables`), recommended OpenWrt 25.12+.
-- **`sing-box >= 1.14`** (recommended: the `sing-box` `1.15.0-alpha.15` package in this repository) for native `api` service dashboard support and the default `config.default.json` template.
+- **`sing-box >= 1.14`** (recommended: the `sing-box` `1.15.0-alpha.17` package in this repository) for native `api` service dashboard support and the default `config.default.json` template.
 
 Clone this repository into your OpenWrt source tree / SDK under `package/`:
 
