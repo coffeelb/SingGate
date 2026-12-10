@@ -89,7 +89,6 @@ function status(_, reply) {
 			ok: true,
 			running: !!instance?.running,
 			pid: instance?.running ? instance.pid : null,
-			registered: state?.singgate != null,
 			enabled: uci.get('singgate', 'config', 'enabled') == '1',
 			panel_enabled: uci.get('singgate', 'config', 'panel_enabled') == '1',
 			installed: fs.access(core, 'x'),

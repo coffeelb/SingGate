@@ -19,9 +19,6 @@ const getHostHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', e
 const getNetworkDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
 const dumpInterfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
 const updateCn = rpc.declare({ object: 'singgate', method: 'update_cn', reject: true });
-const serviceAction = rpc.declare({
-	object: 'singgate', method: 'service_action', params: [ 'action' ], reject: true
-});
 
 const STATUS_CSS = `
 .singgate-status-bar { display: flex; flex-wrap: wrap; gap: 8px 40px; padding: 10px 0; }
@@ -276,32 +273,6 @@ return view.extend({
 		o.modalonly = false;
 		o.retain = true;
 		o.depends({ 'acl_mode': /^(bypass|proxy)$/, 'ipv6_support': '1' });
-
-		let applying = false;
-		if (this._onApplied)
-			document.removeEventListener('uci-applied', this._onApplied);
-		this._onApplied = async () => {
-			if (applying)
-				return;
-			applying = true;
-			try {
-				const st = await L.resolveDefault(getStatus(), null);
-				if (st?.enabled && !st?.running && !st?.pid && st?.configured && !st?.registered) {
-					const res = await serviceAction('start');
-					if (!res?.ok)
-						throw new Error(rpcError(res, _('Service action failed.')));
-				}
-			}
-			catch (e) {
-				ui.addNotification(null, E('p', e.message), 'danger');
-			}
-			finally {
-				applying = false;
-				syncStatus();
-				window.setTimeout(syncStatus, 1800);
-			}
-		};
-		document.addEventListener('uci-applied', this._onApplied);
 
 		poll.add(() => document.hidden ? Promise.resolve() : syncStatus(), POLL_INTERVAL);
 

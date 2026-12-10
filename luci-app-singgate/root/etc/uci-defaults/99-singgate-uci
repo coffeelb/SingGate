@@ -18,7 +18,7 @@ if [ "$(uci -q get singgate.main)" = "singgate" ]; then
 	uci -q delete singgate.main
 fi
 
-uci -q set singgate.config.enabled='0'
+uci -q get singgate.config.enabled >/dev/null || uci -q set singgate.config.enabled='0'
 uci -q commit singgate
 /etc/init.d/singgate enable 2>/dev/null
 
