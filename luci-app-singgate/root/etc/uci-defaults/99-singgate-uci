@@ -1,12 +1,5 @@
 #!/bin/sh
 
-uci -q batch <<-EOF >/dev/null
-	delete ucitrack.@singgate[0]
-	add ucitrack singgate
-	set ucitrack.@singgate[-1].init=singgate
-	commit ucitrack
-EOF
-
 if [ "$(uci -q get singgate.config)" != "singgate" ]; then
 	uci -q batch <<-EOF >/dev/null
 		set singgate.config=singgate
