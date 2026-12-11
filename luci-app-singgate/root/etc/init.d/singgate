@@ -702,7 +702,28 @@ start_service() {
 		return 1
 	fi
 	procd_open_instance main
-	procd_set_param command /bin/sh -c 'log="$1"; shift; exec >> "$log" 2>&1; "$@" & core_pid=$!; trap "kill -TERM $core_pid 2>/dev/null" TERM INT; /etc/init.d/singgate post_up "$core_pid" </dev/null >/dev/null 2>&1 & rc=0; while kill -0 "$core_pid" 2>/dev/null; do wait "$core_pid"; rc=$?; done; /etc/init.d/singgate post_down "$core_pid" </dev/null >/dev/null 2>&1; exit "$rc"' \
+	# procd tracks this outer shell; routing and DNS hooks use the sing-box child PID.
+	procd_set_param command /bin/sh -c '
+		log="$1"
+		shift
+		exec >> "$log" 2>&1
+
+		"$@" &
+		core_pid=$!
+		trap "kill -TERM $core_pid 2>/dev/null" TERM INT
+
+		# post_up waits for TProxy port or TUN readiness; post_down cleans up on exit.
+		/etc/init.d/singgate post_up "$core_pid" </dev/null >/dev/null 2>&1 &
+
+		rc=0
+		while kill -0 "$core_pid" 2>/dev/null; do
+			wait "$core_pid"
+			rc=$?
+		done
+
+		/etc/init.d/singgate post_down "$core_pid" </dev/null >/dev/null 2>&1
+		exit "$rc"
+	' \
 		singgate "$CORE_LOG_FILE" "$CORE" run --disable-color -D "$WORKDIR" -c "$RUNTIME_CONFIG"
 	procd_set_param respawn
 	procd_set_param term_timeout 8
