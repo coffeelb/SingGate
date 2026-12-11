@@ -305,7 +305,7 @@ tproxy_port_ready() {
 }
 
 post_up() {
-	local pid="$1" attempt=1 PROXY_MODE TPROXY_PORT TPROXY_IPV6 DNS_PORT FAKEIP4 FAKEIP6
+	local pid="$1" attempt=1 ready=0 PROXY_MODE TPROXY_PORT TPROXY_IPV6 DNS_PORT FAKEIP4 FAKEIP6
 	[ -n "$pid" ] || return 1
 	inspect_config "$RUNTIME_CONFIG"
 	while [ "$attempt" -le 45 ]; do
@@ -313,28 +313,27 @@ post_up() {
 		if [ "$PROXY_MODE" = tproxy ]; then
 			if [ "$TPROXY_PORT" -ge 1 ] && tproxy_port_ready "$TPROXY_PORT"; then
 				log_ports "sing-box PID $pid listening on TProxy port $TPROXY_PORT (mode: tproxy)."
-				if install_routing "$pid"; then
-					/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
-					return 0
-				fi
-				log_ports "Routing setup failed for sing-box PID $pid; terminating core."
-				kill -TERM "$pid" 2>/dev/null
-				return 1
+				ready=1
+				break
 			fi
 		elif grep -Eq "^iff:[[:space:]]+$TUN_DEVICE$" /proc/"$pid"/fdinfo/* 2>/dev/null &&
 			ip link show dev "$TUN_DEVICE" >/dev/null 2>&1; then
 			log_ports "sing-box PID $pid owns $TUN_DEVICE (mode: tun)."
-			if install_routing "$pid"; then
-				/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
-				return 0
-			fi
-			log_ports "Routing setup failed for sing-box PID $pid; terminating core."
-			kill -TERM "$pid" 2>/dev/null
-			return 1
+			ready=1
+			break
 		fi
 		[ "$attempt" = 45 ] || sleep 1
 		attempt=$((attempt + 1))
 	done
+	if [ "$ready" = 1 ]; then
+		if install_routing "$pid"; then
+			/etc/init.d/singgate dnsmasq_up "$pid" </dev/null >/dev/null 2>&1 &
+			return 0
+		fi
+		log_ports "Routing setup failed for sing-box PID $pid; terminating core."
+		kill -TERM "$pid" 2>/dev/null
+		return 1
+	fi
 	if [ "$PROXY_MODE" = tproxy ]; then
 		log_ports "Timed out waiting for sing-box PID $pid to listen on TProxy port $TPROXY_PORT; terminating core."
 	else
