@@ -720,7 +720,7 @@ start_service() {
 			rc=$?
 		done
 
-		/etc/init.d/singgate post_down "$core_pid" </dev/null >/dev/null 2>&1
+		( action=post_down; . /etc/init.d/singgate && post_down "$core_pid" ) </dev/null >/dev/null 2>&1
 		exit "$rc"
 	' \
 		singgate "$CORE_LOG_FILE" "$CORE" run --disable-color -D "$WORKDIR" -c "$RUNTIME_CONFIG"
