@@ -347,3 +347,15 @@ msgstr "配置缺少 direct 出站，无法应用强制直连域名规则。"
 
 msgid "Proxy domain rules require a proxy outbound in configuration."
 msgstr "配置缺少代理出站，无法应用强制代理域名规则。"
+
+msgid "Global proxy clients"
+msgstr "全局代理客户端"
+
+msgid "Skip mainland bypass rules and force all public traffic via proxy for listed devices (MAC, IPv4, IPv6, or CIDR). Leave empty to disable."
+msgstr "所选设备跳过大陆分流规则，所有公网流量强制走代理（支持 MAC、IPv4、IPv6 或 CIDR）。留空表示不启用。"
+
+msgid "-- add MAC or IP --"
+msgstr "-- 添加 MAC 或 IP --"
+
+msgid "Conflicts with bypass list: %s"
+msgstr "与不代理（直连）客户端列表冲突：%s"

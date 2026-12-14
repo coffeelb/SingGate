@@ -183,6 +183,26 @@ function validIpOrCidr6(s) {
 	return parseIp6Cidr(s) != null;
 }
 
+function splitTokens(val) {
+	if (type(val) == 'array')
+		val = join(' ', val);
+	if (type(val) != 'string')
+		return [];
+	return filter(split(val, /[, \t\r\n]+/), item => item != '');
+}
+
+function unique(arr) {
+	const seen = {};
+	const out = [];
+	for (let item in arr) {
+		if (!seen[item]) {
+			seen[item] = true;
+			push(out, item);
+		}
+	}
+	return out;
+}
+
 function inspectFields(cfg) {
 	let proxyMode = 'tun';
 	let tproxyPort = 0;
@@ -371,13 +391,37 @@ function cmdDnsmasqDomains() {
 		print('force_proxy ' + dom + '\n');
 }
 
-function injectDomains(cfg) {
+function parseClientSets(uci, opts) {
+	const macs = [];
+	const ip4s = [];
+	const ip6s = [];
+	for (let opt in opts) {
+		for (let raw in splitTokens(uci.get('singgate', 'config', opt))) {
+			const item = lc(raw);
+			const v4 = parseIp4Cidr(item);
+			const v6 = v4 == null ? parseIp6Cidr(item) : null;
+			if (match(item, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
+				push(macs, item);
+			else if (v4 != null)
+				push(ip4s, v4);
+			else if (v6 != null)
+				push(ip6s, v6);
+		}
+	}
+	return { macs: unique(macs), ip4s: unique(ip4s), ip6s: unique(ip6s) };
+}
+
+function injectDomains(cfg, uci) {
 	const lists = loadRuleLists();
 	const directDomains = lists.direct.domains;
 	const proxyDomains = lists.proxy.domains;
 	const directCidrs = [ ...lists.direct.ip4, ...lists.direct.ip6 ];
 	const proxyCidrs = [ ...lists.proxy.ip4, ...lists.proxy.ip6 ];
-	if (!length(directDomains) && !length(proxyDomains) && !length(directCidrs) && !length(proxyCidrs))
+	const gcl = parseClientSets(uci, [ 'global_clients' ]);
+	const gMacs = gcl.macs;
+	const gCidrs = [ ...gcl.ip4s, ...gcl.ip6s ];
+	const hasGlobal = length(gMacs) > 0 || length(gCidrs) > 0;
+	if (!length(directDomains) && !length(proxyDomains) && !length(directCidrs) && !length(proxyCidrs) && !hasGlobal)
 		return;
 
 	let directOut = null;
@@ -412,7 +456,7 @@ function injectDomains(cfg) {
 
 	if ((length(directDomains) || length(directCidrs)) && !directOut)
 		fail('Direct domain rules require a direct outbound in configuration.');
-	if ((length(proxyDomains) || length(proxyCidrs)) && !proxyOut)
+	if ((length(proxyDomains) || length(proxyCidrs) || hasGlobal) && !proxyOut)
 		fail('Proxy domain rules require a proxy outbound in configuration.');
 
 	const rules = type(cfg.route.rules) == 'array' ? cfg.route.rules : [];
@@ -426,6 +470,10 @@ function injectDomains(cfg) {
 	const nextRules = [];
 	for (let i = 0; i < idx; i++)
 		push(nextRules, rules[i]);
+	if (length(gMacs))
+		push(nextRules, { source_mac_address: gMacs, action: 'route', outbound: proxyOut });
+	if (length(gCidrs))
+		push(nextRules, { source_ip_cidr: gCidrs, action: 'route', outbound: proxyOut });
 	if (length(directDomains))
 		push(nextRules, { domain_suffix: directDomains, action: 'route', outbound: directOut });
 	if (length(directCidrs))
@@ -567,43 +615,26 @@ function cmdPrepare(src, dst) {
 		});
 	}
 
-	injectDomains(cfg);
+	injectDomains(cfg, uci);
 
 	const serialized = sprintf('%.2J\n', cfg);
 	if (fs.writefile(dst, serialized) != length(serialized))
 		fail('Could not write runtime configuration.');
 }
 
-function splitTokens(val) {
-	if (type(val) == 'array')
-		val = join(' ', val);
-	if (type(val) != 'string')
-		return [];
-	return filter(split(val, /[, \t\r\n]+/), item => item != '');
-}
-
-function unique(arr) {
-	const seen = {};
-	const out = [];
-	for (let item in arr) {
-		if (!seen[item]) {
-			seen[item] = true;
-			push(out, item);
-		}
-	}
-	return out;
-}
-
-function emitAclDispatch(lines, aclMode, hasMac, hasIp4, hasIp6, targetChain) {
+function emitAclDispatch(lines, aclMode, acl, gcl, targetChain) {
 	if (aclMode == 'bypass') {
-		if (hasMac) push(lines, '\t\tether saddr @acl_mac return');
-		if (hasIp4) push(lines, '\t\tip saddr @acl_ip4 return');
-		if (hasIp6) push(lines, '\t\tip6 saddr @acl_ip6 return');
+		if (length(acl.macs)) push(lines, '\t\tether saddr @acl_mac return');
+		if (length(acl.ip4s)) push(lines, '\t\tip saddr @acl_ip4 return');
+		if (length(acl.ip6s)) push(lines, '\t\tip6 saddr @acl_ip6 return');
 		push(lines, '\t\tgoto ' + targetChain);
 	} else if (aclMode == 'proxy') {
-		if (hasMac) push(lines, '\t\tether saddr @acl_mac goto ' + targetChain);
-		if (hasIp4) push(lines, '\t\tip saddr @acl_ip4 goto ' + targetChain);
-		if (hasIp6) push(lines, '\t\tip6 saddr @acl_ip6 goto ' + targetChain);
+		if (length(acl.macs)) push(lines, '\t\tether saddr @acl_mac goto ' + targetChain);
+		if (length(acl.ip4s)) push(lines, '\t\tip saddr @acl_ip4 goto ' + targetChain);
+		if (length(acl.ip6s)) push(lines, '\t\tip6 saddr @acl_ip6 goto ' + targetChain);
+		if (length(gcl.macs)) push(lines, '\t\tether saddr @global_mac goto ' + targetChain);
+		if (length(gcl.ip4s)) push(lines, '\t\tip saddr @global_ip4 goto ' + targetChain);
+		if (length(gcl.ip6s)) push(lines, '\t\tip6 saddr @global_ip6 goto ' + targetChain);
 	} else {
 		push(lines, '\t\tgoto ' + targetChain);
 	}
@@ -641,30 +672,13 @@ function cmdFirewall(src, dst) {
 		fail('No valid LAN listen interface found.');
 	const lanDevExpr = join(', ', map(lanDevs, d => '"' + d + '"'));
 
-	// ACL
+	// ACL & global proxy clients
 	let aclMode = uci.get('singgate', 'config', 'acl_mode') || 'all';
 	if (aclMode != 'bypass' && aclMode != 'proxy')
 		aclMode = 'all';
 
-	const aclMacs = [];
-	const aclIp4s = [];
-	const aclIp6s = [];
-	if (aclMode != 'all') {
-		for (let opt in [ 'acl_mac', 'acl_ipv4', 'acl_ipv6' ]) {
-			for (let raw in splitTokens(uci.get('singgate', 'config', opt))) {
-				const item = lc(raw);
-				if (match(item, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
-					push(aclMacs, item);
-				else if (validIpOrCidr6(item))
-					push(aclIp6s, item);
-				else if (validIpOrCidr4(item))
-					push(aclIp4s, item);
-			}
-		}
-	}
-	const macSet = unique(aclMacs);
-	const ip4Set = unique(aclIp4s);
-	const ip6Set = unique(aclIp6s);
+	const acl = aclMode != 'all' ? parseClientSets(uci, [ 'acl_mac', 'acl_ipv4', 'acl_ipv6' ]) : { macs: [], ip4s: [], ip6s: [] };
+	const gcl = parseClientSets(uci, [ 'global_clients' ]);
 
 	// IPv6 & QUIC policy
 	const ipv6Support = uci.get('singgate', 'config', 'ipv6_support') != '0';
@@ -691,7 +705,7 @@ function cmdFirewall(src, dst) {
 	const rawDnsmasqPort = uci.get_first('dhcp', 'dnsmasq', 'port');
 	const dnsmasqPort = (rawDnsmasqPort == null || rawDnsmasqPort == '') ? 53 : (match(rawDnsmasqPort, /^[0-9]+$/) ? int(rawDnsmasqPort) : 0);
 
-	const emitBypassChain = (target, name, terminal) => {
+	const emitBypassChain = (target, name, terminal, isLan) => {
 		const doChain = name + '_do';
 		push(target, '\tchain ' + name + ' {');
 		if (ipv6Bypass)
@@ -702,6 +716,11 @@ function cmdFirewall(src, dst) {
 			'\t\tip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return',
 			'\t\tip6 daddr { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 } return'
 		);
+		if (isLan) {
+			if (length(gcl.macs)) push(target, '\t\tether saddr @global_mac counter goto ' + doChain);
+			if (length(gcl.ip4s)) push(target, '\t\tip saddr @global_ip4 counter goto ' + doChain);
+			if (length(gcl.ip6s)) push(target, '\t\tip6 saddr @global_ip6 counter goto ' + doChain);
+		}
 		if (hasForceDirect) {
 			push(target,
 				'\t\tip daddr @force_direct4 counter return',
@@ -742,12 +761,18 @@ function cmdFirewall(src, dst) {
 		push(lines, '\tset force_proxy4 { type ipv4_addr; flags interval; auto-merge;' + (hasProxy4 ? ' elements = { ' + join(', ', lists.proxy.ip4) + ' };' : '') + ' }');
 		push(lines, '\tset force_proxy6 { type ipv6_addr; flags interval; auto-merge;' + (hasProxy6 ? ' elements = { ' + join(', ', lists.proxy.ip6) + ' };' : '') + ' }');
 	}
-	if (length(macSet))
-		push(lines, '\tset acl_mac { type ether_addr; elements = { ' + join(', ', macSet) + ' }; }');
-	if (length(ip4Set))
-		push(lines, '\tset acl_ip4 { type ipv4_addr; flags interval; auto-merge; elements = { ' + join(', ', ip4Set) + ' }; }');
-	if (length(ip6Set))
-		push(lines, '\tset acl_ip6 { type ipv6_addr; flags interval; auto-merge; elements = { ' + join(', ', ip6Set) + ' }; }');
+	if (length(acl.macs))
+		push(lines, '\tset acl_mac { type ether_addr; elements = { ' + join(', ', acl.macs) + ' }; }');
+	if (length(acl.ip4s))
+		push(lines, '\tset acl_ip4 { type ipv4_addr; flags interval; auto-merge; elements = { ' + join(', ', acl.ip4s) + ' }; }');
+	if (length(acl.ip6s))
+		push(lines, '\tset acl_ip6 { type ipv6_addr; flags interval; auto-merge; elements = { ' + join(', ', acl.ip6s) + ' }; }');
+	if (length(gcl.macs))
+		push(lines, '\tset global_mac { type ether_addr; elements = { ' + join(', ', gcl.macs) + ' }; }');
+	if (length(gcl.ip4s))
+		push(lines, '\tset global_ip4 { type ipv4_addr; flags interval; auto-merge; elements = { ' + join(', ', gcl.ip4s) + ' }; }');
+	if (length(gcl.ip6s))
+		push(lines, '\tset global_ip6 { type ipv6_addr; flags interval; auto-merge; elements = { ' + join(', ', gcl.ip6s) + ' }; }');
 
 	if (info.proxyMode == 'tproxy') {
 		push(lines,
@@ -763,10 +788,10 @@ function cmdFirewall(src, dst) {
 			);
 		}
 		push(lines, '\t}');
-		emitBypassChain(lines, 'bypass', 'goto tproxy_do');
-		emitBypassChain(lines, 'bypass_out', 'meta mark set meta mark | ' + tunMark);
+		emitBypassChain(lines, 'bypass', 'goto tproxy_do', true);
+		emitBypassChain(lines, 'bypass_out', 'meta mark set meta mark | ' + tunMark, false);
 	} else {
-		emitBypassChain(lines, 'bypass', 'meta mark set meta mark | ' + tunMark);
+		emitBypassChain(lines, 'bypass', 'meta mark set meta mark | ' + tunMark, true);
 	}
 
 	push(lines,
@@ -782,7 +807,7 @@ function cmdFirewall(src, dst) {
 		'\t\tct status dnat return',
 		'\t\tiifname != { ' + lanDevExpr + ' } return'
 	);
-	emitAclDispatch(lines, aclMode, length(macSet) > 0, length(ip4Set) > 0, length(ip6Set) > 0, 'lan_proxy');
+	emitAclDispatch(lines, aclMode, acl, gcl, 'lan_proxy');
 	push(lines, '\t}');
 
 	if (info.dnsPort >= 1 && dnsmasqPort >= 1 && dnsmasqPort <= 65535) {
@@ -798,7 +823,7 @@ function cmdFirewall(src, dst) {
 			'\t\tmeta l4proto != { tcp, udp } return',
 			'\t\tth dport != 53 return'
 		);
-		emitAclDispatch(lines, aclMode, length(macSet) > 0, length(ip4Set) > 0, length(ip6Set) > 0, 'dns_hijack_do');
+		emitAclDispatch(lines, aclMode, acl, gcl, 'dns_hijack_do');
 		push(lines, '\t}');
 	}
 

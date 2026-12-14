@@ -358,6 +358,12 @@ return view.extend({
 		o.retain = true;
 		o.depends({ 'acl_mode': /^(bypass|proxy)$/, 'ipv6_support': '1' });
 
+		o = fwtool.addMACOption(s, 'access', 'global_clients', _('Global proxy clients'), _('Skip mainland bypass rules and force all public traffic via proxy for listed devices (MAC, IPv4, IPv6, or CIDR). Leave empty to disable.'), hosts || {});
+		o.datatype = 'or(macaddr, ip4addr, cidr4, ip6addr, cidr6)';
+		o.modalonly = false;
+		o.optional = true;
+		o.placeholder = _('-- add MAC or IP --');
+
 		const domainFiles = {
 			direct: domainsRes?.ok ? domainsRes.direct : '',
 			proxy: domainsRes?.ok ? domainsRes.proxy : ''
@@ -417,6 +423,14 @@ return view.extend({
 			'_direct_domains', _('Direct domains'), 'proxy');
 
 		this.handleSave = (ev) => {
+			if (s.formvalue('config', 'acl_mode') === 'bypass') {
+				const arr = (f) => { const v = s.formvalue('config', f); return Array.isArray(v) ? v : v ? [v] : []; };
+				const norm = (v) => { const t = String(v || '').trim(); return parseIp4Cidr(t) || parseIp6Cidr(t) || t.toLowerCase(); };
+				const blocked = new Set([ ...arr('acl_mac'), ...arr('acl_ipv4'), ...arr('acl_ipv6') ].map(norm).filter(Boolean));
+				const conflict = arr('global_clients').find((v) => blocked.has(norm(v)));
+				if (conflict)
+					return Promise.reject(new Error(_('Conflicts with bypass list: %s').format(conflict)));
+			}
 			nextDirect = domainFiles.direct;
 			nextProxy = domainFiles.proxy;
 			return m.save(async () => {
