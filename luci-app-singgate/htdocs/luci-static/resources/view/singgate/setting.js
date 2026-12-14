@@ -362,9 +362,12 @@ return view.extend({
 			direct: domainsRes?.ok ? domainsRes.direct : '',
 			proxy: domainsRes?.ok ? domainsRes.proxy : ''
 		};
+		const normDomainText = s => {
+			s = String(s || '').replace(/\r\n/g, '\n');
+			return (s && !s.endsWith('\n')) ? s + '\n' : s;
+		};
 		let nextDirect = domainFiles.direct;
 		let nextProxy = domainFiles.proxy;
-		let domainsDirty = false;
 		let domainsSaved = false;
 
 		const validateDomains = (otherId, otherLabel) => function(section_id, value) {
@@ -395,8 +398,8 @@ return view.extend({
 				const val = value || '';
 				if (key === 'direct') nextDirect = val;
 				else nextProxy = val;
-				domainsDirty = true;
 			};
+			opt.remove = (section_id) => opt.write(section_id, '');
 		};
 
 		addDomainOption('_direct_domains', _('Direct domains'),
@@ -414,18 +417,18 @@ return view.extend({
 			'_direct_domains', _('Direct domains'), 'proxy');
 
 		this.handleSave = (ev) => {
-			domainsDirty = false;
 			nextDirect = domainFiles.direct;
 			nextProxy = domainFiles.proxy;
 			return m.save(async () => {
-				if (!domainsDirty)
+				const dNorm = normDomainText(nextDirect);
+				const pNorm = normDomainText(nextProxy);
+				if (dNorm === normDomainText(domainFiles.direct) && pNorm === normDomainText(domainFiles.proxy))
 					return;
-				const res = await saveDomains(nextDirect, nextProxy);
+				const res = await saveDomains(dNorm, pNorm);
 				if (!res?.ok)
 					throw new Error(rpcError(res, _('Unable to save domain rules.')));
-				domainFiles.direct = nextDirect;
-				domainFiles.proxy = nextProxy;
-				domainsDirty = false;
+				domainFiles.direct = dNorm;
+				domainFiles.proxy = pNorm;
 				domainsSaved = true;
 			});
 		};
