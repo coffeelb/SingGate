@@ -233,8 +233,13 @@ function validateOutbounds(cfg) {
 			if (type(ep) != 'object' || type(ep.type) != 'string')
 				continue;
 			const t = lc(ep.type);
-			if (t == 'wireguard') {
-				if (hasValidPeers(ep.peers))
+			if (match(t, /-server$/))
+				continue;
+			if (type(ep.peers) == 'array' || type(ep.servers) == 'array') {
+				if (hasValidPeers(ep.peers) || hasValidPeers(ep.servers))
+					validOutbounds++;
+			} else if (ep.server != null) {
+				if (!isPlaceholderHost(ep.server))
 					validOutbounds++;
 			} else if (t == 'tailscale') {
 				validOutbounds++;
