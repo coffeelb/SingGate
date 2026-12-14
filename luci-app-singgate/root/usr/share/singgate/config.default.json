@@ -1,0 +1,160 @@
+{
+  "log": {
+    "level": "error",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "tag": "main-dns",
+        "detour": "main-out",
+        "type": "https",
+        "server": "8.8.8.8",
+        "path": "/dns-query"
+      },
+      {
+        "tag": "china-dns",
+        "type": "https",
+        "server": "223.5.5.5",
+        "path": "/dns-query"
+      }
+    ],
+    "rules": [
+      {
+        "rule_set": "geosite-cn",
+        "action": "route",
+        "server": "china-dns"
+      },
+      {
+        "action": "evaluate",
+        "server": "main-dns"
+      },
+      {
+        "type": "logical",
+        "mode": "or",
+        "rules": [
+          {
+            "match_response": true,
+            "response_rcode": "SERVFAIL"
+          },
+          {
+            "match_response": true,
+            "response_rcode": "REFUSED"
+          }
+        ],
+        "action": "route",
+        "server": "china-dns"
+      },
+      {
+        "match_response": true,
+        "rule_set": "geoip-cn",
+        "action": "route",
+        "server": "china-dns"
+      },
+      {
+        "match_response": true,
+        "action": "respond"
+      }
+    ],
+    "optimistic": {
+      "enabled": true,
+      "timeout": "1h"
+    },
+    "reverse_mapping": true,
+    "final": "main-dns"
+  },
+  "inbounds": [
+    {
+      "type": "tproxy",
+      "tag": "tproxy-in",
+      "listen": "::",
+      "listen_port": 7894
+    },
+    {
+      "type": "direct",
+      "tag": "dns-in",
+      "listen": "127.0.0.1",
+      "listen_port": 1054
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct-out"
+    },
+    {
+      "type": "hysteria2",
+      "tag": "main-out",
+      "server": "192.0.2.1",
+      "server_port": 443,
+      "password": "",
+      "up_mbps": 80,
+      "down_mbps": 80,
+      "tls": {
+        "enabled": true,
+        "server_name": "example.com"
+      }
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "inbound": "dns-in",
+        "action": "hijack-dns"
+      },
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "ip_is_private": true,
+        "action": "route",
+        "outbound": "direct-out"
+      },
+      {
+        "rule_set": [
+          "geosite-cn",
+          "geoip-cn"
+        ],
+        "action": "route",
+        "outbound": "direct-out"
+      }
+    ],
+    "auto_detect_interface": true,
+    "default_domain_resolver": {
+      "server": "china-dns"
+    },
+    "final": "main-out",
+    "default_http_client": "main",
+    "rule_set": [
+      {
+        "type": "remote",
+        "tag": "geosite-cn",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geoip-cn",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+      }
+    ]
+  },
+  "http_clients": [
+    {
+      "tag": "main",
+      "detour": "main-out"
+    }
+  ],
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "/var/run/singgate/cache.db",
+      "store_dns": true
+    }
+  }
+}

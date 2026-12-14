@@ -1,0 +1,252 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=10
+USE_PROCD=1
+EXTRA_COMMANDS="clear_log clear_core_log update_cn"
+
+CORE=/usr/bin/sing-box
+WORKDIR=/etc/singgate
+CONFIG="$WORKDIR/config.json"
+CONFIG_HELPER=/usr/share/singgate/config-helper.uc
+RUN_DIR=/var/run/singgate
+RUNTIME_CONFIG="$RUN_DIR/singgate.json"
+LOG_DIR=/var/log/singgate
+LOG_FILE="$LOG_DIR/singgate.log"
+CORE_LOG_FILE="$LOG_DIR/sing-box.log"
+TUN_DEVICE=singgate0
+ROUTE_TABLE=10901
+TUN_MARK=0x10000000
+CORE_MARK=0x08000000
+CN_CACHE="$WORKDIR/cn.nft"
+CN_DEFAULT=/usr/share/singgate/cn.nft
+CN_URL=https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs
+
+log() {
+	mkdir -p -m 0700 "$LOG_DIR"
+	printf '%s [singgate] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"
+}
+
+clear_log() {
+	mkdir -p -m 0700 "$LOG_DIR" && : > "$LOG_FILE"
+}
+
+clear_core_log() {
+	mkdir -p -m 0700 "$LOG_DIR" && : > "$CORE_LOG_FILE"
+}
+
+dnsmasq_conf() {
+	local section dir
+	section="$(uci -q show 'dhcp.@dnsmasq[0]' | awk 'NR==1 {split($0, c, /[.=]/); print c[2]}')"
+	dir="$(awk -F '=' '/^conf-dir=/ {print $2; exit}' "/tmp/etc/dnsmasq.conf.$section" 2>/dev/null)"
+	dir="${dir%%,*}"
+	printf '%s/singgate.conf\n' "${dir:-/tmp/dnsmasq.d}"
+}
+
+clear_routing() {
+	local family
+	nft delete table inet singgate 2>/dev/null
+	for family in -4 -6; do
+		ip "$family" rule del pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" 2>/dev/null
+		ip "$family" route flush table "$ROUTE_TABLE" 2>/dev/null
+	done
+	return 0
+}
+
+update_cn() (
+	umask 077
+	local tmp_dir raw_srs decompiled staged current target_tmp=
+	mkdir -p -m 0700 "$RUN_DIR" || return 1
+	if [ ! -x "$CORE" ]; then
+		log 'sing-box core was not found.'
+		echo 'sing-box core was not found.' >&2
+		return 1
+	fi
+	tmp_dir="$(mktemp -d "$RUN_DIR/.cn-upd.XXXXXX")" || return 1
+	trap 'rm -rf "$tmp_dir"; [ -z "$target_tmp" ] || rm -f "$target_tmp"' EXIT
+	raw_srs="$tmp_dir/geoip-cn.srs"
+	decompiled="$tmp_dir/geoip-cn.json"
+	staged="$tmp_dir/cn.nft"
+	if ! uclient-fetch -q -T 15 -O "$raw_srs" "$CN_URL"; then
+		log 'Could not download mainland China addresses.'
+		echo 'Could not download mainland China addresses.' >&2
+		return 1
+	fi
+	if ! "$CORE" rule-set decompile "$raw_srs" -o "$decompiled" >/dev/null 2>&1; then
+		log 'Could not decompile geoip-cn.srs.'
+		echo 'Could not decompile geoip-cn.srs.' >&2
+		return 1
+	fi
+	if ! ucode "$CONFIG_HELPER" build-cn-nft "$decompiled" "$staged" 2>/dev/null ||
+		! sed 's/^table inet singgate /table inet singgate_check /' "$staged" | nft -c -f - >/dev/null 2>&1; then
+		log 'Downloaded mainland China address list is invalid.'
+		echo 'Downloaded mainland China address list is invalid.' >&2
+		return 1
+	fi
+	current="$CN_CACHE"
+	[ -s "$current" ] || current="$CN_DEFAULT"
+	if [ -s "$current" ] && sed '/^#/d' "$staged" > "$tmp_dir/new" && sed '/^#/d' "$current" > "$tmp_dir/cur" && cmp -s "$tmp_dir/new" "$tmp_dir/cur"; then
+		log 'Mainland China address list is already up to date.'
+		printf '%s\n' unchanged
+		return 0
+	fi
+	if mkdir -p "$WORKDIR" && target_tmp="$(mktemp "$WORKDIR/.cn.XXXXXX")" && cp "$staged" "$target_tmp" && mv -f "$target_tmp" "$CN_CACHE"; then
+		target_tmp=
+		log 'Saved mainland China address cache. Restart SingGate to apply it.'
+		printf '%s\n' updated
+	else
+		log 'Could not save the downloaded mainland China addresses.'
+		echo 'Could not save the downloaded mainland China addresses.' >&2
+		return 1
+	fi
+)
+
+start_service() {
+	local enabled PROXY_MODE IPV6_ENABLE DNS_PORT dnsmasq_file
+	config_load singgate
+	config_get_bool enabled config enabled 0
+	[ "$enabled" = 1 ] || return 0
+
+	mkdir -p -m 0700 "$RUN_DIR" "$LOG_DIR" || return 1
+	: > "$LOG_FILE"
+	: > "$CORE_LOG_FILE"
+
+	if [ ! -x "$CORE" ] || [ ! -s "$CONFIG" ]; then
+		log "Missing sing-box executable or configuration at $CONFIG."
+		return 1
+	fi
+
+	if ! TUN_DEVICE="$TUN_DEVICE" CORE_MARK="$((CORE_MARK))" CORE_LOG_FILE="$CORE_LOG_FILE" \
+		ucode "$CONFIG_HELPER" prepare "$CONFIG" "$RUNTIME_CONFIG" 2>>"$LOG_FILE" ||
+		! chmod 0600 "$RUNTIME_CONFIG" ||
+		! "$CORE" check --disable-color -D "$WORKDIR" -c "$RUNTIME_CONFIG" >>"$LOG_FILE" 2>&1; then
+		log 'Runtime configuration check failed. Review the error above or verify it on the Config page.'
+		return 1
+	fi
+
+	local inspect_out
+	inspect_out="$(ucode "$CONFIG_HELPER" inspect "$RUNTIME_CONFIG" 2>>"$LOG_FILE")" || return 1
+	eval "$inspect_out"
+	clear_routing
+
+	if [ "$PROXY_MODE" = tun ]; then
+		ip tuntap add mode tun user root name "$TUN_DEVICE" 2>/dev/null
+		ip addr flush dev "$TUN_DEVICE" 2>/dev/null
+		ip link set "$TUN_DEVICE" up &&
+			ip -4 route replace default dev "$TUN_DEVICE" table "$ROUTE_TABLE" &&
+			ip -4 rule add pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" || {
+			log "Failed to configure TUN routing for $TUN_DEVICE."
+			clear_routing
+			ip tuntap del mode tun name "$TUN_DEVICE" 2>/dev/null
+			return 1
+		}
+		if [ "$IPV6_ENABLE" = 1 ]; then
+			ip -6 route replace default dev "$TUN_DEVICE" table "$ROUTE_TABLE" 2>>"$LOG_FILE" &&
+				ip -6 rule add pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" 2>>"$LOG_FILE" || {
+				log "Failed to configure IPv6 TUN routing for $TUN_DEVICE."
+				clear_routing
+				ip tuntap del mode tun name "$TUN_DEVICE" 2>/dev/null
+				return 1
+			}
+		fi
+	else
+		ip -4 route replace local default dev lo table "$ROUTE_TABLE" &&
+			ip -4 rule add pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" || {
+			log 'Failed to configure TProxy routing.'
+			clear_routing
+			return 1
+		}
+		if [ "$IPV6_ENABLE" = 1 ]; then
+			ip -6 route replace local default dev lo table "$ROUTE_TABLE" 2>>"$LOG_FILE" &&
+				ip -6 rule add pref "$ROUTE_TABLE" fwmark "$TUN_MARK/$TUN_MARK" lookup "$ROUTE_TABLE" 2>>"$LOG_FILE" || {
+				log 'Failed to configure IPv6 TProxy routing.'
+				clear_routing
+				return 1
+			}
+		fi
+	fi
+
+	if ! TUN_DEVICE="$TUN_DEVICE" TUN_MARK="$TUN_MARK" CORE_MARK="$CORE_MARK" \
+		ucode "$CONFIG_HELPER" firewall "$RUNTIME_CONFIG" > "$RUN_DIR/singgate.nft" 2>>"$LOG_FILE" ||
+		! nft -f "$RUN_DIR/singgate.nft" 2>>"$LOG_FILE"; then
+		log 'Failed to load nftables rules.'
+		rm -f "$RUN_DIR/singgate.nft"
+		clear_routing
+		[ "$PROXY_MODE" != tun ] || ip tuntap del mode tun name "$TUN_DEVICE" 2>/dev/null
+		return 1
+	fi
+
+	dnsmasq_file="$(dnsmasq_conf)"
+	if [ "$DNS_PORT" -ge 1 ] && [ -x /etc/init.d/dnsmasq ]; then
+		if mkdir -p "$(dirname "$dnsmasq_file")" &&
+			printf 'no-resolv\nserver=127.0.0.1#%d\n' "$DNS_PORT" > "$dnsmasq_file"; then
+			if /etc/init.d/dnsmasq restart >/dev/null 2>&1; then
+				log "dnsmasq forwarding enabled on 127.0.0.1:$DNS_PORT."
+			else
+				rm -f "$dnsmasq_file"
+				/etc/init.d/dnsmasq restart >/dev/null 2>&1
+				log 'Failed to enable dnsmasq forwarding.'
+			fi
+		else
+			rm -f "$dnsmasq_file"
+			log 'Failed to enable dnsmasq forwarding.'
+		fi
+	elif [ -f "$dnsmasq_file" ]; then
+		rm -f "$dnsmasq_file"
+		[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1
+	fi
+
+	procd_open_instance main
+	procd_set_param command "$CORE" run --disable-color -D "$WORKDIR" -c "$RUNTIME_CONFIG"
+	procd_set_param respawn
+	procd_set_param term_timeout 8
+	procd_set_param limits nofile="1000000 1000000"
+	procd_set_param stderr 1
+	procd_close_instance
+
+	procd_open_instance log_maintenance
+	procd_set_param command /bin/sh -c '
+		while sleep 180; do
+			for f in "$1" "$2"; do
+				[ -f "$f" ] || continue
+				kb="$(du -k "$f" 2>/dev/null)"
+				kb="${kb%%[!0-9]*}"
+				[ "${kb:-0}" -ge 50 ] && : > "$f"
+			done
+		done
+	' singgate-log "$LOG_FILE" "$CORE_LOG_FILE"
+	procd_set_param respawn
+	procd_close_instance
+
+	log "sing-box started (mode: $PROXY_MODE)."
+}
+
+stop_service() {
+	local dnsmasq_file
+	rm -f "$RUNTIME_CONFIG" "$RUN_DIR/singgate.nft"
+	clear_routing
+	dnsmasq_file="$(dnsmasq_conf)"
+	if [ -f "$dnsmasq_file" ]; then
+		rm -f "$dnsmasq_file"
+		[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1
+	fi
+	if [ "${action:-}" = stop ]; then
+		: > "$LOG_FILE" 2>/dev/null
+		: > "$CORE_LOG_FILE" 2>/dev/null
+	fi
+}
+
+service_stopped() {
+	ip link set "$TUN_DEVICE" down 2>/dev/null
+	ip tuntap del mode tun name "$TUN_DEVICE" 2>/dev/null
+}
+
+reload_service() {
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "singgate"
+	procd_add_interface_trigger "interface.*.up" wan /etc/init.d/singgate reload
+}

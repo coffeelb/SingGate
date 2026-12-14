@@ -1,0 +1,214 @@
+'use strict';
+
+import * as fs from 'fs';
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+
+const bus = connect();
+const core = '/usr/bin/sing-box';
+const helper = '/usr/share/singgate/config-helper.uc';
+const init = '/etc/init.d/singgate';
+const directory = '/etc/singgate';
+const config = directory + '/config.json';
+const cnCache = directory + '/cn.nft';
+const cnBundled = '/usr/share/singgate/cn.nft';
+const template = '/usr/share/singgate/config.default.json';
+const maxSize = 48 * 1024;
+let saving = false;
+
+function failure(message, detail) {
+	return { ok: false, message, detail };
+}
+
+function exec(command, params, done) {
+	return bus.defer('file', 'exec', { command, params }, (code, result) => done(code == 0 ? result : null));
+}
+
+function readBundledCnDate() {
+	const head = fs.readfile(cnBundled, 512);
+	if (head == null)
+		return null;
+	for (let line in split(head, '\n')) {
+		const m = match(line, /^#[ \t]*updated:[ \t]*([0-9]{4}-[0-9]{2}-[0-9]{2})/);
+		if (m)
+			return m[1];
+	}
+	return null;
+}
+
+function formatValidationError(result) {
+	const log = substr((result.stderr ?? '') + (result.stdout ?? ''), 0, 4096);
+	const error = failure('sing-box configuration validation failed.', replace(log, /\x1b\[[0-9;]*m/g, ''));
+	error.invalid = true;
+	return error;
+}
+
+function validateConfig(source, runtime, done) {
+	return exec('/usr/bin/ucode', [ helper, 'prepare', source, runtime ], prep => {
+		if (!prep)
+			return done(failure('Could not run sing-box validation, or validation timed out.'));
+		if (prep.code != 0)
+			return done(formatValidationError(prep));
+
+		if (!exec(core, [ 'check', '--disable-color', '-D', directory, '-c', runtime ], result => {
+			if (!result)
+				return done(failure('Could not run sing-box validation, or validation timed out.'));
+			if (result.code != 0)
+				return done(formatValidationError(result));
+
+			done(null);
+		}))
+			done(failure('Could not run sing-box validation, or validation timed out.'));
+	});
+}
+
+function status(request) {
+	return bus.defer('service', 'list', { name: 'singgate' }, (code, state) => {
+		if (code != 0)
+			return request.reply(failure('Could not read procd service status.'));
+
+		const instance = state?.singgate?.instances?.main;
+		const cnStat = fs.stat(cnCache);
+		const uci = cursor();
+		request.reply({
+			ok: true,
+			running: !!instance?.running,
+			pid: instance?.running ? instance.pid : null,
+			enabled: uci.get('singgate', 'config', 'enabled') == '1',
+			panel_enabled: uci.get('singgate', 'config', 'panel_enabled') == '1',
+			installed: fs.access(core, 'x'),
+			configured: !!fs.stat(config)?.size,
+			cn_cached: !!cnStat?.size,
+			cn_mtime: cnStat?.size ? cnStat.mtime : null,
+			cn_bundled_date: readBundledCnDate()
+		});
+	}) ?? failure('Could not read procd service status.');
+}
+
+function version(request) {
+	if (!fs.access(core, 'x'))
+		return { ok: true, version: '' };
+
+	return exec(core, [ 'version' ], result => {
+		request.reply(result?.code == 0
+			? { ok: true, version: trim(result.stdout ?? '') }
+			: failure('Could not read sing-box version.'));
+	}) ?? failure('Could not read sing-box version.');
+}
+
+function readConfig(request) {
+	const saved = !request.args.defaults && fs.stat(config) != null;
+	const content = fs.readfile(saved ? config : template, maxSize + 1);
+
+	if (content == null)
+		return failure('Could not read the configuration file.');
+	if (length(content) > maxSize)
+		return failure('The configuration file exceeds the 48 KiB web editor limit.');
+
+	return { ok: true, content, saved };
+}
+
+function validateInput(request, save) {
+	const content = request.args.content;
+	if (saving)
+		return failure('Another configuration check is already in progress. Please try again shortly.');
+	if (type(content) != 'string' || !length(trim(content)) || index(content, chr(0)) >= 0)
+		return failure('Enter valid JSON text.');
+	if (length(content) > maxSize)
+		return failure('The configuration file exceeds the 48 KiB web editor limit.');
+	if (!fs.access(core, 'x'))
+		return failure('sing-box core was not found.');
+
+	if (!fs.stat(directory) && !fs.mkdir(directory, 0o700) && !fs.stat(directory))
+		return failure('Could not create the configuration directory.');
+
+	const temporary = fs.popen('/bin/mktemp -d /etc/singgate/.stage.XXXXXX');
+	if (!temporary)
+		return failure('Could not create a temporary directory.');
+
+	const staging = trim(temporary.read('line') ?? '');
+	if (temporary.close() != 0 || !length(staging))
+		return failure('Could not create a temporary directory.');
+
+	const candidate = staging + '/config.json';
+	const runtime = staging + '/runtime.json';
+	const cleanup = result => {
+		fs.unlink(runtime);
+		fs.unlink(candidate);
+		fs.rmdir(staging);
+		saving = false;
+		return result;
+	};
+
+	if (fs.writefile(candidate, content) != length(content) || !fs.chmod(candidate, 0o600))
+		return cleanup(failure('Could not write the temporary configuration file.'));
+
+	saving = true;
+	const deferred = validateConfig(candidate, runtime, error => {
+		if (error)
+			return request.reply(cleanup(error));
+
+		if (save && !fs.rename(candidate, config))
+			return request.reply(cleanup(failure('Could not save the configuration file.')));
+
+		request.reply(cleanup(save ? { ok: true, content } : { ok: true }));
+	});
+	return deferred ?? cleanup(failure('Could not run sing-box validation, or validation timed out.'));
+}
+
+function connectionCheck(request) {
+	const urls = {
+		baidu: 'https://www.baidu.com',
+		google: 'https://www.google.com/generate_204'
+	};
+	const url = urls[request.args.site];
+	if (!url)
+		return failure('Invalid test target.');
+
+	const fetchBin = fs.access('/bin/uclient-fetch', 'x') ? '/bin/uclient-fetch' : '/usr/bin/uclient-fetch';
+	const started = clock(true);
+	return exec(fetchBin, [ '-q', '-T', '5', '-O', '/dev/null', url ], result => {
+		const finished = clock(true);
+		const ms = int(((finished[0] - started[0]) * 1000) + ((finished[1] - started[1]) / 1000000));
+		request.reply({ ok: true, result: result?.code == 0, ms: ms >= 0 ? ms : 0 });
+	}) ?? failure('Could not run connectivity check.');
+}
+
+function updateCn(request) {
+	return exec(init, [ 'update_cn' ], result => {
+		if (result?.code != 0)
+			return request.reply(failure('Could not update the mainland China IP list.', trim(result?.stderr ?? '')));
+		request.reply({ ok: true, unchanged: trim(result.stdout ?? '') == 'unchanged' });
+	}) ?? failure('Could not update the mainland China IP list.');
+}
+
+function serviceAction(request) {
+	const action = request.args.action;
+	if (index([ 'start', 'stop', 'restart', 'enable', 'disable', 'clear_log', 'clear_core_log' ], action) < 0)
+		return failure('Invalid service action.');
+
+	if (action == 'start' || action == 'restart') {
+		if (!fs.access(core, 'x'))
+			return failure('sing-box core was not found.');
+		if (!fs.stat(config)?.size)
+			return failure('Save a JSON configuration on the Config page first.');
+	}
+
+	return exec(init, [ action ], result => {
+		const detail = trim((result?.stderr ?? '') + (result?.stdout ?? ''));
+		request.reply(result?.code == 0 ? { ok: true } : failure('Service action failed.', substr(detail, 0, 4096)));
+	}) ?? failure('Service action failed.');
+}
+
+return {
+	singgate: {
+		status: { call: status },
+		version: { call: version },
+		connection_check: { args: { site: '' }, call: connectionCheck },
+		update_cn: { call: updateCn },
+		read_config: { args: { defaults: false }, call: readConfig },
+		check_config: { args: { content: '' }, call: request => validateInput(request, false) },
+		save_config: { args: { content: '' }, call: request => validateInput(request, true) },
+		service_action: { args: { action: '' }, call: serviceAction }
+	}
+};
