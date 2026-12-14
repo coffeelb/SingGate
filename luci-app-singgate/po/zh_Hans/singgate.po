@@ -154,20 +154,17 @@ msgstr "仅列表内设备走代理"
 msgid "Control which LAN devices use sing-box by MAC, IPv4, IPv6, or CIDR."
 msgstr "按 MAC、IPv4、IPv6 或 CIDR 控制局域网设备是否走 sing-box（推荐优先选 MAC 可同时覆盖 IPv4/IPv6）。"
 
-msgid "General"
-msgstr "常规"
+msgid "Proxy settings"
+msgstr "代理设置"
 
 msgid "Basic settings"
 msgstr "基础设置"
 
-msgid "Config"
-msgstr "配置"
-
 msgid "Configuration editor"
 msgstr "配置编辑"
 
-msgid "Logs"
-msgstr "日志"
+msgid "Status & logs"
+msgstr "状态日志"
 
 msgid "Running status"
 msgstr "运行状态"
@@ -308,3 +305,45 @@ msgstr "tproxy 入站必须指定有效的 listen_port（1-65535）。"
 
 msgid "tproxy inbound must accept both tcp and udp (omit \"network\")."
 msgstr "tproxy 入站必须同时支持 tcp 和 udp（请省略 \"network\" 字段）。"
+
+msgid "Domain rules"
+msgstr "域名分流"
+
+msgid "Direct domains"
+msgstr "强制直连域名"
+
+msgid "Proxy domains"
+msgstr "强制代理域名"
+
+msgid "Matched by domain suffix (includes subdomains) or IP/CIDR and forced direct before proxy rules. Saved to /etc/singgate/direct.txt; one entry per line, # comments supported."
+msgstr "按根域名后缀（含所有子域名）或 IP/CIDR 匹配，在代理规则前强制直连。保存至 /etc/singgate/direct.txt，每行一条，支持 # 注释。"
+
+msgid "Matched by domain suffix (includes subdomains) or IP/CIDR and forced via proxy before the mainland China list. Saved to /etc/singgate/proxy.txt; one entry per line, # comments supported."
+msgstr "按根域名后缀（含所有子域名）或 IP/CIDR 匹配，优先于中国大陆列表强制走代理。保存至 /etc/singgate/proxy.txt，每行一条，支持 # 注释。"
+
+msgid "Note: lite dnsmasq detected; install dnsmasq-full to force-proxy domains resolving to mainland China IPs."
+msgstr "提示：检测到精简版 dnsmasq；若需强代解析为大陆 IP 的域名，请安装 dnsmasq-full。"
+
+msgid "Invalid entry at line %d: %s"
+msgstr "第 %d 行格式无效：%s"
+
+msgid "Conflict with %s at line %d: %s"
+msgstr "第 %d 行与「%s」冲突：%s"
+
+msgid "Unable to save domain rules."
+msgstr "无法保存域名规则。"
+
+msgid "The domain list exceeds the 48 KiB web editor limit."
+msgstr "域名列表超过网页编辑器的 48 KiB 上限。"
+
+msgid "Enter valid domain text."
+msgstr "请输入有效的域名文本。"
+
+msgid "Could not save domain rules."
+msgstr "无法保存域名规则。"
+
+msgid "Direct domain rules require a direct outbound in configuration."
+msgstr "配置缺少 direct 出站，无法应用强制直连域名规则。"
+
+msgid "Proxy domain rules require a proxy outbound in configuration."
+msgstr "配置缺少代理出站，无法应用强制代理域名规则。"

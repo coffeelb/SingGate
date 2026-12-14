@@ -35,7 +35,7 @@ Instead of bloated form-based node and rule generators, it focuses on **service 
 
 ```text
 .
-├── luci-app-singgate/   # SingGate LuCI app (depends on luci-base, sing-box, kmod-tun, firewall4, ca-bundle)
+├── luci-app-singgate/   # SingGate LuCI app (depends on luci-base, luci-app-firewall, sing-box, kmod-tun, kmod-nft-tproxy, firewall4, ca-bundle)
 └── sing-box/            # OpenWrt package for sing-box v1.15.0-beta.1
 ```
 
@@ -43,13 +43,13 @@ Instead of bloated form-based node and rule generators, it focuses on **service 
 
 ## Requirements & Build
 
-- OpenWrt / ImmortalWrt with `firewall4` (`nftables`), recommended OpenWrt 25.12+.
+- OpenWrt / ImmortalWrt with `firewall4` (`nftables`), recommended OpenWrt 25.12+ (optional `dnsmasq-full` for `nftset` force-proxy of mainland-IP domains).
 - **`sing-box >= 1.14`** (recommended: the `sing-box` `1.15.0-beta.1` package in this repository) for native `api` service dashboard support and the default `config.default.json` template.
 
 Clone this repository into your OpenWrt source tree / SDK under `package/`:
 
 ```bash
-git clone https://github.com/coffeelb/singgate.git package/singgate
+git clone https://github.com/coffeelb/SingGate.git package/singgate
 make menuconfig
 ```
 
@@ -104,7 +104,7 @@ SingGate defaults to **TProxy (TCP + UDP)** for lower CPU usage and higher throu
 | Default Panel Port | `9090` (`/ui/`) | `9091` (`/dashboard/`) |
 | Default DNS Inbound Port | `1053` | `1054` (auto-detected from `dns-in`) |
 
-- **Config files** (preserved across `sysupgrade`): `/etc/config/singgate`, `/etc/singgate/config.json`
+- **Config files** (preserved across `sysupgrade`): `/etc/config/singgate`, `/etc/singgate/config.json`, `/etc/singgate/direct.txt`, `/etc/singgate/proxy.txt`
 - **Mainland China IP cache**: `/etc/singgate/cn.nft` (bundled snapshot at `/usr/share/singgate/cn.nft`)
 - **Runtime logs**: `/var/log/singgate/singgate.log`, `/var/log/singgate/sing-box.log`
 

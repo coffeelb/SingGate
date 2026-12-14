@@ -10,6 +10,8 @@ const helper = '/usr/share/singgate/config-helper.uc';
 const init = '/etc/init.d/singgate';
 const directory = '/etc/singgate';
 const config = directory + '/config.json';
+const directList = directory + '/direct.txt';
+const proxyList = directory + '/proxy.txt';
 const cnCache = directory + '/cn.nft';
 const cnBundled = '/usr/share/singgate/cn.nft';
 const template = '/usr/share/singgate/config.default.json';
@@ -200,6 +202,49 @@ function serviceAction(request) {
 	}) ?? failure('Service action failed.');
 }
 
+function hasDnsmasqNftset() {
+	const bin = fs.access('/usr/sbin/dnsmasq', 'x') ? '/usr/sbin/dnsmasq' : 'dnsmasq';
+	const p = fs.popen(bin + ' -v 2>/dev/null');
+	if (!p)
+		return false;
+	const out = p.read('all') ?? '';
+	p.close();
+	return match(out, /(^|[ \t\r\n])nftset([ \t\r\n]|$)/) != null;
+}
+
+function readDomains() {
+	const direct = fs.readfile(directList, maxSize + 1) ?? '';
+	const proxy = fs.readfile(proxyList, maxSize + 1) ?? '';
+	if (length(direct) > maxSize || length(proxy) > maxSize)
+		return failure('The domain list exceeds the 48 KiB web editor limit.');
+
+	return { ok: true, direct, proxy, nftset: hasDnsmasqNftset() };
+}
+
+function saveDomains(request) {
+	const direct = request.args.direct;
+	const proxy = request.args.proxy;
+	if (type(direct) != 'string' || type(proxy) != 'string' ||
+	    index(direct, chr(0)) >= 0 || index(proxy, chr(0)) >= 0)
+		return failure('Enter valid domain text.');
+	if (length(direct) > maxSize || length(proxy) > maxSize)
+		return failure('The domain list exceeds the 48 KiB web editor limit.');
+	if (!fs.stat(directory) && !fs.mkdir(directory, 0o700) && !fs.stat(directory))
+		return failure('Could not create the configuration directory.');
+
+	const norm = s => {
+		s = replace(s, /\r\n/g, '\n');
+		return (length(s) && substr(s, -1) != '\n') ? s + '\n' : s;
+	};
+	const dText = norm(direct);
+	const pText = norm(proxy);
+	if (fs.writefile(directList, dText) != length(dText) || !fs.chmod(directList, 0o600) ||
+	    fs.writefile(proxyList, pText) != length(pText) || !fs.chmod(proxyList, 0o600))
+		return failure('Could not save domain rules.');
+
+	return { ok: true };
+}
+
 return {
 	singgate: {
 		status: { call: status },
@@ -209,6 +254,8 @@ return {
 		read_config: { args: { defaults: false }, call: readConfig },
 		check_config: { args: { content: '' }, call: request => validateInput(request, false) },
 		save_config: { args: { content: '' }, call: request => validateInput(request, true) },
+		read_domains: { call: readDomains },
+		save_domains: { args: { direct: '', proxy: '' }, call: saveDomains },
 		service_action: { args: { action: '' }, call: serviceAction }
 	}
 };

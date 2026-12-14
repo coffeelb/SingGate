@@ -8,6 +8,8 @@ import { connect } from 'ubus';
 const DEFAULT_PORTS_FILE = '/usr/share/singgate/proxy-ports.default';
 const CN_CACHE = '/etc/singgate/cn.nft';
 const CN_DEFAULT = '/usr/share/singgate/cn.nft';
+const DEFAULT_DIRECT_LIST = '/etc/singgate/direct.txt';
+const DEFAULT_PROXY_LIST = '/etc/singgate/proxy.txt';
 
 function fail(msg) {
 	warn(msg + '\n');
@@ -128,12 +130,57 @@ function loadConfig(path) {
 	return cfg;
 }
 
+function parseIp4Cidr(s) {
+	if (type(s) != 'string')
+		return null;
+	const m = match(s, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(\/([0-9]{1,2}))?$/);
+	if (!m)
+		return null;
+	for (let i = 1; i <= 4; i++) {
+		if (int(m[i]) > 255)
+			return null;
+	}
+	if (m[6] != null && int(m[6]) > 32)
+		return null;
+	return m[5] ? s : s + '/32';
+}
+
+function parseIp6Cidr(s) {
+	if (type(s) != 'string' || index(s, ':') < 0)
+		return null;
+	const parts = split(s, '/');
+	if (length(parts) > 2)
+		return null;
+	const addr = parts[0];
+	const pref = parts[1];
+	if (pref != null && (!match(pref, /^[0-9]{1,3}$/) || int(pref) > 128))
+		return null;
+	if (!match(addr, /^[0-9a-fA-F:]+$/) || index(addr, ':::') >= 0)
+		return null;
+	const halves = split(addr, '::');
+	if (length(halves) > 2)
+		return null;
+	let groups = 0;
+	for (let h in halves) {
+		if (!length(h))
+			continue;
+		for (let g in split(h, ':')) {
+			if (!match(g, /^[0-9a-fA-F]{1,4}$/))
+				return null;
+			groups++;
+		}
+	}
+	if ((length(halves) == 1 && groups != 8) || (length(halves) == 2 && groups >= 8))
+		return null;
+	return lc(pref != null ? addr + '/' + pref : addr + '/128');
+}
+
 function validIpOrCidr4(s) {
-	return type(s) == 'string' && match(s, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?$/) != null;
+	return parseIp4Cidr(s) != null;
 }
 
 function validIpOrCidr6(s) {
-	return type(s) == 'string' && index(s, ':') >= 0 && match(s, /^[0-9a-fA-F:]+(\/[0-9]+)?$/) != null;
+	return parseIp6Cidr(s) != null;
 }
 
 function inspectFields(cfg) {
@@ -251,6 +298,177 @@ function validateOutbounds(cfg) {
 		fail('No valid proxy nodes configured. Replace the template placeholder with a real server.');
 }
 
+function loadRuleFile(path) {
+	const raw = fs.readfile(path);
+	if (raw == null)
+		return { domains: [], ip4: [], ip6: [] };
+	const seen = {};
+	const domains = [];
+	const ip4 = [];
+	const ip6 = [];
+	const lines = split(raw, /\r?\n/);
+	for (let idx = 0; idx < length(lines); idx++) {
+		const body = replace(lines[idx], /[ \t]*#.*$/, '');
+		const clean = trim(body);
+		if (!length(clean))
+			continue;
+		if (clean != body)
+			fail(sprintf('Invalid entry in %s line %d: %s', path, idx + 1, body));
+		const v4 = parseIp4Cidr(clean);
+		if (v4 != null) {
+			if (!seen['4:' + v4]) { seen['4:' + v4] = true; push(ip4, v4); }
+			continue;
+		}
+		const v6 = parseIp6Cidr(clean);
+		if (v6 != null) {
+			if (!seen['6:' + v6]) { seen['6:' + v6] = true; push(ip6, v6); }
+			continue;
+		}
+		if (match(clean, /^([0-9]+\.){3}[0-9]+(\/[0-9]+)?$/) || index(clean, ':') >= 0)
+			fail(sprintf('Invalid entry in %s line %d: %s', path, idx + 1, clean));
+
+		let d = lc(clean);
+		d = replace(d, /^(\*\.|\.)+/, '');
+		d = replace(d, /\.+$/, '');
+		const labels = split(d, '.');
+		if (!length(d) || length(d) > 253 || length(labels) < 2 ||
+		    !match(labels[length(labels) - 1], /^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/))
+			fail(sprintf('Invalid entry in %s line %d: %s', path, idx + 1, clean));
+		for (let label in labels) {
+			if (!match(label, /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/))
+				fail(sprintf('Invalid entry in %s line %d: %s', path, idx + 1, clean));
+		}
+		if (!seen['d:' + d]) {
+			seen['d:' + d] = true;
+			push(domains, d);
+		}
+	}
+	return { domains, ip4, ip6 };
+}
+
+function loadRuleLists() {
+	const direct = loadRuleFile(getenv('DIRECT_LIST') || DEFAULT_DIRECT_LIST);
+	const proxy = loadRuleFile(getenv('PROXY_LIST') || DEFAULT_PROXY_LIST);
+	for (let key in [ 'domains', 'ip4', 'ip6' ]) {
+		if (!length(direct[key]) || !length(proxy[key]))
+			continue;
+		const map = {};
+		for (let item in direct[key])
+			map[item] = true;
+		for (let item in proxy[key]) {
+			if (map[item])
+				fail('Entry appears in both direct.txt and proxy.txt: ' + item);
+		}
+	}
+	return { direct, proxy };
+}
+
+function cmdDnsmasqDomains() {
+	const lists = loadRuleLists();
+	for (let dom in lists.direct.domains)
+		print('force_direct ' + dom + '\n');
+	for (let dom in lists.proxy.domains)
+		print('force_proxy ' + dom + '\n');
+}
+
+function injectDomains(cfg) {
+	const lists = loadRuleLists();
+	const directDomains = lists.direct.domains;
+	const proxyDomains = lists.proxy.domains;
+	const directCidrs = [ ...lists.direct.ip4, ...lists.direct.ip6 ];
+	const proxyCidrs = [ ...lists.proxy.ip4, ...lists.proxy.ip6 ];
+	if (!length(directDomains) && !length(proxyDomains) && !length(directCidrs) && !length(proxyCidrs))
+		return;
+
+	let directOut = null;
+	let firstProxyOut = null;
+	const nonProxyTags = {};
+	if (type(cfg.outbounds) == 'array') {
+		for (let ob in cfg.outbounds) {
+			if (type(ob) != 'object' || type(ob.type) != 'string' || type(ob.tag) != 'string' || !length(ob.tag))
+				continue;
+			const t = lc(ob.type);
+			if (t == 'direct') {
+				if (!directOut) directOut = ob.tag;
+				nonProxyTags[ob.tag] = true;
+			} else if (t == 'block' || t == 'dns') {
+				nonProxyTags[ob.tag] = true;
+			} else if (!firstProxyOut) {
+				firstProxyOut = ob.tag;
+			}
+		}
+	}
+	if (!firstProxyOut && type(cfg.endpoints) == 'array') {
+		for (let ep in cfg.endpoints) {
+			if (type(ep) == 'object' && type(ep.type) == 'string' && !match(lc(ep.type), /-server$/) && type(ep.tag) == 'string' && length(ep.tag)) {
+				firstProxyOut = ep.tag;
+				break;
+			}
+		}
+	}
+	const finalTag = (type(cfg.route.final) == 'string' && length(cfg.route.final) && !nonProxyTags[cfg.route.final])
+		? cfg.route.final : null;
+	const proxyOut = finalTag || firstProxyOut;
+
+	if ((length(directDomains) || length(directCidrs)) && !directOut)
+		fail('Direct domain rules require a direct outbound in configuration.');
+	if ((length(proxyDomains) || length(proxyCidrs)) && !proxyOut)
+		fail('Proxy domain rules require a proxy outbound in configuration.');
+
+	const rules = type(cfg.route.rules) == 'array' ? cfg.route.rules : [];
+	let idx = 0;
+	while (idx < length(rules)) {
+		const r = rules[idx];
+		if (type(r) != 'object' || !(r.action == 'hijack-dns' || r.action == 'sniff' || r.action == 'resolve' || r.ip_is_private === true))
+			break;
+		idx++;
+	}
+	const nextRules = [];
+	for (let i = 0; i < idx; i++)
+		push(nextRules, rules[i]);
+	if (length(directDomains))
+		push(nextRules, { domain_suffix: directDomains, action: 'route', outbound: directOut });
+	if (length(directCidrs))
+		push(nextRules, { ip_cidr: directCidrs, action: 'route', outbound: directOut });
+	if (length(proxyDomains))
+		push(nextRules, { domain_suffix: proxyDomains, action: 'route', outbound: proxyOut });
+	if (length(proxyCidrs))
+		push(nextRules, { ip_cidr: proxyCidrs, action: 'route', outbound: proxyOut });
+	for (let i = idx; i < length(rules); i++)
+		push(nextRules, rules[i]);
+	cfg.route.rules = nextRules;
+
+	if ((length(directDomains) || length(proxyDomains)) && type(cfg.dns) == 'object' && type(cfg.dns.servers) == 'array') {
+		const defRes = type(cfg.route.default_domain_resolver) == 'string'
+			? cfg.route.default_domain_resolver
+			: cfg.route.default_domain_resolver?.server;
+		let directDns = null;
+		let proxyDns = null;
+		for (let s in cfg.dns.servers) {
+			if (type(s) != 'object' || type(s.tag) != 'string' || !length(s.tag))
+				continue;
+			const isProxy = type(s.detour) == 'string' && length(s.detour) && !nonProxyTags[s.detour];
+			if (isProxy) {
+				if (!proxyDns) proxyDns = s.tag;
+			} else if (s.type != 'fakeip') {
+				if (!directDns || s.tag == defRes) directDns = s.tag;
+			}
+		}
+		const dnsAdded = [];
+		if (length(directDomains) && directDns)
+			push(dnsAdded, { domain_suffix: directDomains, action: 'route', server: directDns });
+		if (length(proxyDomains) && proxyDns)
+			push(dnsAdded, { domain_suffix: proxyDomains, action: 'route', server: proxyDns });
+		if (length(dnsAdded)) {
+			if (type(cfg.dns.rules) == 'array') {
+				for (let r in cfg.dns.rules)
+					push(dnsAdded, r);
+			}
+			cfg.dns.rules = dnsAdded;
+		}
+	}
+}
+
 function cmdPrepare(src, dst) {
 	const cfg = loadConfig(src);
 	rejectFakeIp(cfg);
@@ -348,6 +566,8 @@ function cmdPrepare(src, dst) {
 			dashboard
 		});
 	}
+
+	injectDomains(cfg);
 
 	const serialized = sprintf('%.2J\n', cfg);
 	if (fs.writefile(dst, serialized) != length(serialized))
@@ -460,10 +680,19 @@ function cmdFirewall(src, dst) {
 		ipv6Bypass = 'meta nfproto ipv6 return';
 	}
 
+	const lists = loadRuleLists();
+	const hasDirect4 = length(lists.direct.ip4) > 0;
+	const hasDirect6 = length(lists.direct.ip6) > 0;
+	const hasProxy4 = length(lists.proxy.ip4) > 0;
+	const hasProxy6 = length(lists.proxy.ip6) > 0;
+	const hasForceDirect = hasDirect4 || hasDirect6 || length(lists.direct.domains) > 0;
+	const hasForceProxy = hasProxy4 || hasProxy6 || length(lists.proxy.domains) > 0;
+
 	const rawDnsmasqPort = uci.get_first('dhcp', 'dnsmasq', 'port');
 	const dnsmasqPort = (rawDnsmasqPort == null || rawDnsmasqPort == '') ? 53 : (match(rawDnsmasqPort, /^[0-9]+$/) ? int(rawDnsmasqPort) : 0);
 
 	const emitBypassChain = (target, name, terminal) => {
+		const doChain = name + '_do';
 		push(target, '\tchain ' + name + ' {');
 		if (ipv6Bypass)
 			push(target, '\t\t' + ipv6Bypass);
@@ -471,9 +700,26 @@ function cmdFirewall(src, dst) {
 			'\t\tct direction reply return',
 			'\t\tfib daddr type { local, broadcast, multicast, anycast } return',
 			'\t\tip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return',
-			'\t\tip6 daddr { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 } return',
+			'\t\tip6 daddr { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 } return'
+		);
+		if (hasForceDirect) {
+			push(target,
+				'\t\tip daddr @force_direct4 counter return',
+				'\t\tip6 daddr @force_direct6 counter return'
+			);
+		}
+		if (hasForceProxy) {
+			push(target,
+				'\t\tip daddr @force_proxy4 counter goto ' + doChain,
+				'\t\tip6 daddr @force_proxy6 counter goto ' + doChain
+			);
+		}
+		push(target,
 			'\t\tip daddr @cn4 counter return',
-			'\t\tip6 daddr @cn6 counter return'
+			'\t\tip6 daddr @cn6 counter return',
+			'\t\tgoto ' + doChain,
+			'\t}',
+			'\tchain ' + doChain + ' {'
 		);
 		if (ipv6Reject)
 			push(target, '\t\t' + ipv6Reject);
@@ -488,6 +734,14 @@ function cmdFirewall(src, dst) {
 		'\tset cn4 { type ipv4_addr; flags interval; auto-merge; }',
 		'\tset cn6 { type ipv6_addr; flags interval; auto-merge; }'
 	];
+	if (hasForceDirect) {
+		push(lines, '\tset force_direct4 { type ipv4_addr; flags interval; auto-merge;' + (hasDirect4 ? ' elements = { ' + join(', ', lists.direct.ip4) + ' };' : '') + ' }');
+		push(lines, '\tset force_direct6 { type ipv6_addr; flags interval; auto-merge;' + (hasDirect6 ? ' elements = { ' + join(', ', lists.direct.ip6) + ' };' : '') + ' }');
+	}
+	if (hasForceProxy) {
+		push(lines, '\tset force_proxy4 { type ipv4_addr; flags interval; auto-merge;' + (hasProxy4 ? ' elements = { ' + join(', ', lists.proxy.ip4) + ' };' : '') + ' }');
+		push(lines, '\tset force_proxy6 { type ipv6_addr; flags interval; auto-merge;' + (hasProxy6 ? ' elements = { ' + join(', ', lists.proxy.ip6) + ' };' : '') + ' }');
+	}
 	if (length(macSet))
 		push(lines, '\tset acl_mac { type ether_addr; elements = { ' + join(', ', macSet) + ' }; }');
 	if (length(ip4Set))
@@ -631,5 +885,7 @@ else if (cmd == 'firewall' && length(ARGV) == 3)
 	cmdFirewall(ARGV[1], ARGV[2]);
 else if (cmd == 'build-cn-nft' && length(ARGV) == 3)
 	cmdBuildCnNft(ARGV[1], ARGV[2]);
+else if (cmd == 'dnsmasq-domains' && length(ARGV) == 1)
+	cmdDnsmasqDomains();
 else
-	fail('Usage: config-helper.uc <prepare src dst | firewall src dst | build-cn-nft src dst>');
+	fail('Usage: config-helper.uc <prepare src dst | firewall src dst | build-cn-nft src dst | dnsmasq-domains>');

@@ -179,8 +179,30 @@ start_service() {
 
 	dnsmasq_file="$(dnsmasq_conf)"
 	if [ "$DNS_PORT" -ge 1 ] && [ -x /etc/init.d/dnsmasq ]; then
-		if mkdir -p "$(dirname "$dnsmasq_file")" &&
-			printf 'no-resolv\nserver=127.0.0.1#%d\n' "$DNS_PORT" > "$dnsmasq_file"; then
+		local rule_doms="" dnsmasq_bin="" set_base="" dom=""
+		rule_doms="$(ucode "$CONFIG_HELPER" dnsmasq-domains 2>>"$LOG_FILE")" || {
+			rollback_start 'Failed to read domain rules.'
+			return 1
+		}
+		dnsmasq_bin="$(command -v dnsmasq 2>/dev/null)"
+		[ -n "$dnsmasq_bin" ] || dnsmasq_bin=/usr/sbin/dnsmasq
+		if mkdir -p "$(dirname "$dnsmasq_file")" && {
+			printf 'no-resolv\nserver=127.0.0.1#%d\n' "$DNS_PORT"
+			if [ -n "$rule_doms" ]; then
+				if "$dnsmasq_bin" -v 2>/dev/null | grep -Eq '(^|[[:space:]])nftset([[:space:]]|$)'; then
+					printf '%s\n' "$rule_doms" | while IFS=' ' read -r set_base dom; do
+						[ -n "$set_base" ] && [ -n "$dom" ] || continue
+						if [ "$IPV6_ENABLE" = 1 ]; then
+							printf 'nftset=/%s/4#inet#singgate#%s4,6#inet#singgate#%s6\n' "$dom" "$set_base" "$set_base"
+						else
+							printf 'nftset=/%s/4#inet#singgate#%s4\n' "$dom" "$set_base"
+						fi
+					done
+				else
+					log 'dnsmasq-full (nftset) not detected; forced domain rules fall back to core matching.'
+				fi
+			fi
+		} > "$dnsmasq_file"; then
 			if /etc/init.d/dnsmasq restart >/dev/null 2>&1; then
 				log "dnsmasq forwarding enabled on 127.0.0.1:$DNS_PORT."
 			else
