@@ -794,8 +794,14 @@ function cmdFirewall(src, dst) {
 		emitBypassChain(lines, 'bypass', 'meta mark set meta mark | ' + tunMark, true);
 	}
 
+	push(lines, '\tchain lan_proxy {');
+	if (length(gcl.macs) || length(gcl.ip4s) || length(gcl.ip6s)) {
+		push(lines, '\t\tudp dport { 67, 68, 546, 547 } return');
+		if (length(gcl.macs)) push(lines, '\t\tether saddr @global_mac meta l4proto { tcp, udp } goto bypass');
+		if (length(gcl.ip4s)) push(lines, '\t\tip saddr @global_ip4 meta l4proto { tcp, udp } goto bypass');
+		if (length(gcl.ip6s)) push(lines, '\t\tip6 saddr @global_ip6 meta l4proto { tcp, udp } goto bypass');
+	}
 	push(lines,
-		'\tchain lan_proxy {',
 		'\t\tmeta l4proto { tcp, udp } th dport @ports goto bypass',
 		'\t}',
 		'\tchain prerouting {',

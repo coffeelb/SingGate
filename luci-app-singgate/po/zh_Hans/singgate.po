@@ -351,8 +351,8 @@ msgstr "配置缺少代理出站，无法应用强制代理域名规则。"
 msgid "Global proxy clients"
 msgstr "全局代理客户端"
 
-msgid "Skip mainland bypass rules and force all public traffic via proxy for listed devices (MAC, IPv4, IPv6, or CIDR). Leave empty to disable."
-msgstr "所选设备跳过大陆分流规则，所有公网流量强制走代理（支持 MAC、IPv4、IPv6 或 CIDR）。留空表示不启用。"
+msgid "Skip mainland bypass rules and force all public TCP/UDP traffic via proxy for listed devices (MAC, IPv4, IPv6, or CIDR). Leave empty to disable."
+msgstr "所选设备跳过大陆分流和端口过滤，所有公网 TCP/UDP 流量强制走代理（支持 MAC、IPv4、IPv6 或 CIDR）。留空表示不启用。"
 
 msgid "-- add MAC or IP --"
 msgstr "-- 添加 MAC 或 IP --"

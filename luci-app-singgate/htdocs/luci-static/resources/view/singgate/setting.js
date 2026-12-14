@@ -358,7 +358,7 @@ return view.extend({
 		o.retain = true;
 		o.depends({ 'acl_mode': /^(bypass|proxy)$/, 'ipv6_support': '1' });
 
-		o = fwtool.addMACOption(s, 'access', 'global_clients', _('Global proxy clients'), _('Skip mainland bypass rules and force all public traffic via proxy for listed devices (MAC, IPv4, IPv6, or CIDR). Leave empty to disable.'), hosts || {});
+		o = fwtool.addMACOption(s, 'access', 'global_clients', _('Global proxy clients'), _('Skip mainland bypass rules and force all public TCP/UDP traffic via proxy for listed devices (MAC, IPv4, IPv6, or CIDR). Leave empty to disable.'), hosts || {});
 		o.datatype = 'or(macaddr, ip4addr, cidr4, ip6addr, cidr6)';
 		o.modalonly = false;
 		o.optional = true;
