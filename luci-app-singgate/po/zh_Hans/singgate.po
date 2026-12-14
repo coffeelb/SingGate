@@ -91,9 +91,6 @@ msgstr "中国大陆 IP 列表已是最新。"
 msgid "Mainland China IP list updated. Restart SingGate to apply."
 msgstr "中国大陆 IP 列表已更新，重启 SingGate 后生效。"
 
-msgid "This operation requires an OpenWrt root administrator session."
-msgstr "此操作需要 OpenWrt root 管理员会话。"
-
 msgid "Could not run sing-box validation, or validation timed out."
 msgstr "无法执行 sing-box 校验，或校验超时。"
 
@@ -284,3 +281,30 @@ msgstr "结合配置文件灵活接管 IPv6 流量。"
 
 msgid "Checking..."
 msgstr "检测中..."
+
+msgid "Could not run connectivity check."
+msgstr "无法执行连通性检测。"
+
+msgid "Unterminated block comment in JSON configuration."
+msgstr "JSON 配置中存在未闭合的块注释。"
+
+msgid "Configuration root must be a JSON object."
+msgstr "配置根节点必须是 JSON 对象。"
+
+msgid "Fake-IP is not supported. Remove fakeip from your configuration and try again."
+msgstr "不支持 Fake-IP，请移除配置中的 fakeip 后重试。"
+
+msgid "No valid proxy nodes configured. Replace the template placeholder with a real server."
+msgstr "未配置有效的代理节点，请将模板中的占位服务器替换为真实节点。"
+
+msgid "Configuration must define an inbounds array with a single tun or tproxy inbound."
+msgstr "配置必须包含 inbounds 数组，且仅定义一个 tun 或 tproxy 入站。"
+
+msgid "Use a JSON configuration with a single tun or tproxy inbound."
+msgstr "请使用仅包含单个 tun 或 tproxy 入站的 JSON 配置。"
+
+msgid "tproxy inbound must specify a valid listen_port (1-65535)."
+msgstr "tproxy 入站必须指定有效的 listen_port（1-65535）。"
+
+msgid "tproxy inbound must accept both tcp and udp (omit \"network\")."
+msgstr "tproxy 入站必须同时支持 tcp 和 udp（请省略 \"network\" 字段）。"

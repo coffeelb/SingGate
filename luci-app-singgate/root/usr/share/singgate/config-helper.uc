@@ -185,9 +185,71 @@ function rejectFakeIp(cfg) {
 	}
 }
 
+function isPlaceholderHost(val) {
+	if (type(val) != 'string')
+		return true;
+	const host = lc(trim(replace(val, /\]+$/, '')));
+	return index([ '', '192.0.2.1', 'example.com' ], host) >= 0;
+}
+
+function hasValidPeers(peers) {
+	if (type(peers) != 'array')
+		return false;
+	for (let p in peers) {
+		if (type(p) != 'object')
+			continue;
+		const addr = p.address ?? p.server;
+		if (type(addr) == 'string' && !isPlaceholderHost(addr))
+			return true;
+	}
+	return false;
+}
+
+function validateOutbounds(cfg) {
+	const nonProxy = [ 'direct', 'block', 'dns', 'selector', 'urltest' ];
+	let validOutbounds = 0;
+
+	if (type(cfg.outbounds) == 'array') {
+		for (let ob in cfg.outbounds) {
+			if (type(ob) != 'object' || type(ob.type) != 'string')
+				continue;
+			const t = lc(ob.type);
+			if (index(nonProxy, t) >= 0)
+				continue;
+			if (type(ob.peers) == 'array') {
+				if (hasValidPeers(ob.peers))
+					validOutbounds++;
+			} else if (ob.server != null) {
+				if (!isPlaceholderHost(ob.server))
+					validOutbounds++;
+			} else if (t == 'tor' || t == 'tailscale') {
+				validOutbounds++;
+			}
+		}
+	}
+
+	if (type(cfg.endpoints) == 'array') {
+		for (let ep in cfg.endpoints) {
+			if (type(ep) != 'object' || type(ep.type) != 'string')
+				continue;
+			const t = lc(ep.type);
+			if (t == 'wireguard') {
+				if (hasValidPeers(ep.peers))
+					validOutbounds++;
+			} else if (t == 'tailscale') {
+				validOutbounds++;
+			}
+		}
+	}
+
+	if (!validOutbounds)
+		fail('No valid proxy nodes configured. Replace the template placeholder with a real server.');
+}
+
 function cmdPrepare(src, dst) {
 	const cfg = loadConfig(src);
 	rejectFakeIp(cfg);
+	validateOutbounds(cfg);
 
 	if (type(cfg.inbounds) != 'array')
 		fail('Configuration must define an inbounds array with a single tun or tproxy inbound.');

@@ -35,7 +35,8 @@ function editorText(value) {
 }
 
 function errorText(result) {
-	return [ result?.message ? _(result.message) : _('Request failed.'), result?.detail ].filter(Boolean).join('\n');
+	const detail = typeof result?.detail === 'string' ? result.detail.trim() : '';
+	return [ result?.message ? _(result.message) : _('Request failed.'), detail ? _(detail) : '' ].filter(Boolean).join('\n');
 }
 
 return view.extend({
