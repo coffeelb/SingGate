@@ -13,9 +13,6 @@ msgstr "清空日志"
 msgid "Configuration is valid."
 msgstr "配置有效。"
 
-msgid "Edit the sing-box JSON configuration directly. It is validated with \"sing-box check\" before it is saved."
-msgstr "直接编辑 sing-box 的 JSON 配置。保存前会通过“sing-box check”校验。"
-
 msgid "No log entries yet."
 msgstr "暂无日志。"
 
@@ -136,9 +133,6 @@ msgstr "无法更新中国大陆 IP 列表。"
 msgid "Invalid service action."
 msgstr "无效的服务操作。"
 
-msgid "Save a JSON configuration on the Config page first."
-msgstr "请先在配置页保存 JSON。"
-
 msgid "Access control"
 msgstr "访问控制"
 
@@ -224,12 +218,6 @@ msgstr "每 %d 秒刷新一次。"
 msgid "Invalid test target."
 msgstr "无效的测试目标。"
 
-msgid "Proxy switch"
-msgstr "代理开关"
-
-msgid "Enable SingGate and start on boot."
-msgstr "启用 SingGate 并随开机自启。"
-
 msgid "Panel"
 msgstr "面板"
 
@@ -290,21 +278,6 @@ msgstr "配置根节点必须是 JSON 对象。"
 
 msgid "Fake-IP is not supported. Remove fakeip from your configuration and try again."
 msgstr "不支持 Fake-IP，请移除配置中的 fakeip 后重试。"
-
-msgid "No valid proxy nodes configured. Replace the template placeholder with a real server."
-msgstr "未配置有效的代理节点，请将模板中的占位服务器替换为真实节点。"
-
-msgid "Configuration must define an inbounds array with a single tun or tproxy inbound."
-msgstr "配置必须包含 inbounds 数组，且仅定义一个 tun 或 tproxy 入站。"
-
-msgid "Use a JSON configuration with a single tun or tproxy inbound."
-msgstr "请使用仅包含单个 tun 或 tproxy 入站的 JSON 配置。"
-
-msgid "tproxy inbound must specify a valid listen_port (1-65535)."
-msgstr "tproxy 入站必须指定有效的 listen_port（1-65535）。"
-
-msgid "tproxy inbound must accept both tcp and udp (omit \"network\")."
-msgstr "tproxy 入站必须同时支持 tcp 和 udp（请省略 \"network\" 字段）。"
 
 msgid "Domain rules"
 msgstr "域名分流"
@@ -641,3 +614,61 @@ msgstr "缺少 AnyTLS 密码。"
 
 msgid "Unsupported link scheme: %s"
 msgstr "不支持的链接协议：%s"
+
+msgid "Contents have been saved."
+msgstr "内容已保存。"
+
+msgid "Configuration changes applied."
+msgstr "配置更改已应用。"
+
+msgid "Inbound mode must be \"tproxy\" or \"tun\"."
+msgstr "入站模式必须是 \"tproxy\" 或 \"tun\"。"
+
+msgid "TProxy listen port must be between 1 and 65535."
+msgstr "TProxy 监听端口必须在 1 到 65535 之间。"
+
+msgid "TUN MTU must be between 576 and 65535."
+msgstr "TUN MTU 必须在 576 到 65535 之间。"
+
+msgid "No active proxy node selected."
+msgstr "未选择启用任何代理节点。"
+
+msgid "Selected proxy node does not exist."
+msgstr "所选代理节点不存在。"
+
+msgid "Invalid proxy node definition."
+msgstr "无效的代理节点配置。"
+
+msgid "Could not read override file."
+msgstr "无法读取校验覆盖文件。"
+
+msgid "Could not write runtime configuration."
+msgstr "无法写入运行时配置文件。"
+
+msgid "No valid proxy ports configured."
+msgstr "未配置有效的代理端口。"
+
+msgid "No valid LAN listen interface found."
+msgstr "未找到有效的 LAN 监听接口。"
+
+msgid "Could not write nftables rules."
+msgstr "无法写入 nftables 规则。"
+
+msgid "Could not read decompiled rule-set JSON."
+msgstr "无法读取反编译的规则集 JSON。"
+
+msgid "Invalid decompiled rule-set JSON."
+msgstr "反编译的规则集 JSON 格式无效。"
+
+msgid "Decompiled rule-set has no rules array."
+msgstr "反编译的规则集中缺少 rules 数组。"
+
+msgid "Invalid CIDR entry in rule-set."
+msgstr "规则集中存在无效的 CIDR 条目。"
+
+msgid "Rule-set is missing IPv4 or IPv6 ranges."
+msgstr "规则集缺少 IPv4 或 IPv6 网段。"
+
+msgid "Could not write cn.nft."
+msgstr "无法写入 cn.nft。"
+
