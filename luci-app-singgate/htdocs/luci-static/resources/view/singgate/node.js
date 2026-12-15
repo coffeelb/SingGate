@@ -17,8 +17,7 @@ const checkNodes = rpc.declare({
 });
 
 const NODE_CSS = `
-.singgate-node-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0 10px; }
-.singgate-node-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.singgate-node-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 0 10px; }
 .singgate-node-meta { font-size: 12px; color: #6b7280; }
 .singgate-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .singgate-pill.active { color: #15803d; background: rgba(22, 163, 74, .14); }
@@ -363,7 +362,7 @@ return view.extend({
 
 		const importBtn = E('button', {
 			'type': 'button',
-			'class': 'btn cbi-button cbi-button-add',
+			'class': 'btn cbi-button cbi-button-action',
 			'click': () => {
 				const errEl = E('p', { 'style': 'color:#dc2626; white-space:pre-wrap; display:none' });
 				const ta = E('textarea', {
@@ -416,11 +415,6 @@ return view.extend({
 			}
 		}, _('Import share links'));
 
-		const toolbarEl = E('div', { 'class': 'singgate-node-toolbar' }, [
-			summaryEl,
-			E('div', {}, [ importBtn ])
-		]);
-
 		const s = m.section(form.GridSection, 'node', _('Node management'));
 		s.anonymous = true;
 		s.addremove = true;
@@ -438,10 +432,9 @@ return view.extend({
 			if (!sectionEl.querySelector('.singgate-node-style'))
 				sectionEl.insertBefore(E('style', { 'class': 'singgate-node-style' }, [ NODE_CSS ]), sectionEl.firstChild);
 			const tableEl = sectionEl.querySelector('.cbi-section-table');
-			if (tableEl)
-				sectionEl.insertBefore(toolbarEl, tableEl);
-			else
-				sectionEl.appendChild(toolbarEl);
+			tableEl ? sectionEl.insertBefore(summaryEl, tableEl) : sectionEl.appendChild(summaryEl);
+			importBtn.disabled = !!this.map?.readonly;
+			sectionEl.querySelector('.cbi-section-create')?.append(' ', importBtn);
 			refreshActiveUI();
 			return sectionEl;
 		};
