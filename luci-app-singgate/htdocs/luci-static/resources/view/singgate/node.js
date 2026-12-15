@@ -57,89 +57,6 @@ const SS_METHODS = [
 ];
 
 const UTLS_FPS = [ 'chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized' ];
-const HISTORY_STORAGE_KEY = 'singgate_node_history_v1';
-const HISTORY_MAX_ITEMS = 15;
-const HISTORY_FIELDS = new Set([
-	'label', 'server', 'server_port', 'uuid', 'username',
-	'up_mbps', 'down_mbps', 'ws_path', 'ws_host', 'grpc_service_name',
-	'httpupgrade_path', 'httpupgrade_host', 'tls_sni', 'tls_alpn',
-	'reality_public_key', 'reality_short_id',
-	'idle_session_check_interval', 'idle_session_timeout', 'min_idle_session'
-]);
-const FIELD_PRESETS = {
-	server_port: [ '443', '8443', '2053', '2083', '2087', '2096', '80' ],
-	ws_path: [ '/' ],
-	httpupgrade_path: [ '/' ],
-	tls_alpn: [ 'h3', 'h2,http/1.1' ]
-};
-
-function readHistoryStore() {
-	try {
-		const parsed = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || '{}');
-		return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
-	} catch (e) {
-		return {};
-	}
-}
-
-function writeHistoryStore(store) {
-	try {
-		localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(store));
-	} catch (e) {}
-}
-
-function pushFieldValues(store, sec, toFront) {
-	if (!sec || typeof sec !== 'object')
-		return;
-	for (const field of HISTORY_FIELDS) {
-		const raw = sec[field];
-		const val = (raw != null) ? String(raw).trim() : '';
-		if (!val)
-			continue;
-		const list = Array.isArray(store[field]) ? store[field].filter(v => v && v !== val) : [];
-		if (toFront)
-			list.unshift(val);
-		else if (!list.includes(val))
-			list.push(val);
-		store[field] = list.slice(0, HISTORY_MAX_ITEMS);
-	}
-}
-
-function ensureHistoryDatalist(field) {
-	const id = 'singgate-dl-' + field;
-	let dl = document.getElementById(id);
-	if (!dl) {
-		dl = E('datalist', { 'id': id });
-		document.body.appendChild(dl);
-	}
-	const store = readHistoryStore();
-	const seen = new Set();
-	const values = [];
-	for (const v of [ ...(store[field] || []), ...(FIELD_PRESETS[field] || []) ]) {
-		const s = String(v || '').trim();
-		if (s && !seen.has(s)) {
-			seen.add(s);
-			values.push(s);
-		}
-	}
-	dom.content(dl, values.map(v => E('option', { 'value': v })));
-	return id;
-}
-
-function syncHistoryFromUci(prioritySid) {
-	const store = readHistoryStore();
-	for (const sec of uci.sections('singgate', 'node')) {
-		if (sec['.name'] !== prioritySid)
-			pushFieldValues(store, sec, false);
-	}
-	if (prioritySid)
-		pushFieldValues(store, uci.get('singgate', prioritySid), true);
-	writeHistoryStore(store);
-	for (const field of HISTORY_FIELDS) {
-		if (document.getElementById('singgate-dl-' + field))
-			ensureHistoryDatalist(field);
-	}
-}
 
 function rpcError(res, fallback) {
 	return [ res?.message ? _(res.message) : fallback, res?.detail ].filter(Boolean).join('\n');
@@ -153,7 +70,15 @@ function decodeBase64Utf8(str) {
 	return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
 }
 
-function safeDecode(s) {
+function safeDecodeComponent(s) {
+	try {
+		return decodeURIComponent(String(s || ''));
+	} catch (e) {
+		return String(s || '');
+	}
+}
+
+function safeDecodeQuery(s) {
 	try {
 		return decodeURIComponent(String(s || '').replace(/\+/g, '%20'));
 	} catch (e) {
@@ -172,7 +97,7 @@ function parseQuery(qs) {
 	for (const pair of (qs ? qs.split('&') : [])) {
 		if (!pair) continue;
 		const eq = pair.indexOf('=');
-		out[safeDecode(eq >= 0 ? pair.slice(0, eq) : pair)] = eq >= 0 ? safeDecode(pair.slice(eq + 1)) : '';
+		out[safeDecodeQuery(eq >= 0 ? pair.slice(0, eq) : pair)] = eq >= 0 ? safeDecodeQuery(pair.slice(eq + 1)) : '';
 	}
 	return out;
 }
@@ -219,7 +144,7 @@ function parseShareUri(rawLine) {
 	const scheme = sm[1].toLowerCase();
 	let rest = sm[2];
 	const hashIdx = rest.indexOf('#');
-	const fragment = hashIdx >= 0 ? safeDecode(rest.slice(hashIdx + 1)).trim() : '';
+	const fragment = hashIdx >= 0 ? safeDecodeComponent(rest.slice(hashIdx + 1)).trim() : '';
 	if (hashIdx >= 0) rest = rest.slice(0, hashIdx);
 
 	const qIdx = rest.indexOf('?');
@@ -232,7 +157,7 @@ function parseShareUri(rawLine) {
 		if (atIdx >= 0) {
 			userinfo = rest.slice(0, atIdx);
 			hpPart = rest.slice(atIdx + 1).replace(/\/+$/, '');
-			userinfo = userinfo.includes(':') ? safeDecode(userinfo) : decodeBase64Utf8(userinfo);
+			userinfo = userinfo.includes(':') ? safeDecodeComponent(userinfo) : decodeBase64Utf8(userinfo);
 		} else {
 			const decoded = decodeBase64Utf8(rest.replace(/\/+$/, ''));
 			const dAt = decoded.lastIndexOf('@');
@@ -273,7 +198,7 @@ function parseShareUri(rawLine) {
 	}, extra);
 
 	if (scheme === 'hy2' || scheme === 'hysteria2') {
-		const password = safeDecode(userinfo) || qVal([ 'password', 'auth' ]);
+		const password = safeDecodeComponent(userinfo) || qVal([ 'password', 'auth' ]);
 		if (!password) throw new Error(_('Missing Hysteria2 password.'));
 		const node = makeNode('hysteria2', { password });
 		applyTls(node, qVal);
@@ -289,7 +214,7 @@ function parseShareUri(rawLine) {
 	}
 
 	if (scheme === 'vless') {
-		const uuid = safeDecode(userinfo);
+		const uuid = safeDecodeComponent(userinfo);
 		if (!uuid) throw new Error(_('Missing VLESS UUID.'));
 		const node = makeNode('vless', { uuid });
 		if (qVal([ 'flow' ])) node.flow = qVal([ 'flow' ]);
@@ -312,7 +237,7 @@ function parseShareUri(rawLine) {
 	}
 
 	if (scheme === 'trojan') {
-		const password = safeDecode(userinfo);
+		const password = safeDecodeComponent(userinfo);
 		if (!password) throw new Error(_('Missing Trojan password.'));
 		const node = makeNode('trojan', { password });
 		applyTransport(node, qVal);
@@ -323,10 +248,10 @@ function parseShareUri(rawLine) {
 
 	if (scheme === 'tuic') {
 		const colon = userinfo.indexOf(':');
-		const uuid = safeDecode(colon >= 0 ? userinfo.slice(0, colon) : userinfo);
+		const uuid = safeDecodeComponent(colon >= 0 ? userinfo.slice(0, colon) : userinfo);
 		if (!uuid) throw new Error(_('Missing TUIC UUID.'));
 		const node = makeNode('tuic', { uuid });
-		if (colon >= 0 && userinfo.slice(colon + 1)) node.password = safeDecode(userinfo.slice(colon + 1));
+		if (colon >= 0 && userinfo.slice(colon + 1)) node.password = safeDecodeComponent(userinfo.slice(colon + 1));
 		if (qVal([ 'congestion_control', 'congestion' ])) node.congestion_control = qVal([ 'congestion_control', 'congestion' ]);
 		if (qVal([ 'udp_relay_mode' ])) node.udp_relay_mode = qVal([ 'udp_relay_mode' ]);
 		if (isTruthy(qVal([ 'zero_rtt_handshake', '0rtt' ]))) node.zero_rtt_handshake = '1';
@@ -335,7 +260,7 @@ function parseShareUri(rawLine) {
 	}
 
 	if (scheme === 'anytls') {
-		const password = safeDecode(userinfo);
+		const password = safeDecodeComponent(userinfo);
 		if (!password) throw new Error(_('Missing AnyTLS password.'));
 		const node = makeNode('anytls', { password });
 		applyTls(node, qVal);
@@ -345,9 +270,9 @@ function parseShareUri(rawLine) {
 	if (scheme === 'socks' || scheme === 'socks5') {
 		let cred = userinfo;
 		if (cred && !cred.includes(':')) {
-			try { cred = decodeBase64Utf8(cred); } catch (e) { cred = safeDecode(cred); }
+			try { cred = decodeBase64Utf8(cred); } catch (e) { cred = safeDecodeComponent(cred); }
 		} else {
-			cred = safeDecode(cred);
+			cred = safeDecodeComponent(cred);
 		}
 		const colon = cred.indexOf(':');
 		const node = makeNode('socks', { socks_version: '5' });
@@ -402,6 +327,7 @@ function nodeSummary(sec) {
 
 return view.extend({
 	load() {
+		try { localStorage.removeItem('singgate_node_history_v1'); } catch (e) {}
 		return uci.load('singgate');
 	},
 
@@ -508,7 +434,6 @@ return view.extend({
 
 		const origRenderContents = s.renderContents;
 		s.renderContents = function(cfgsections, nodes) {
-			syncHistoryFromUci();
 			const sectionEl = origRenderContents.call(this, cfgsections, nodes);
 			if (!sectionEl.querySelector('.singgate-node-style'))
 				sectionEl.insertBefore(E('style', { 'class': 'singgate-node-style' }, [ NODE_CSS ]), sectionEl.firstChild);
@@ -521,23 +446,19 @@ return view.extend({
 			return sectionEl;
 		};
 
-		const origModalSave = s.handleModalSave;
-		s.handleModalSave = function(modalMap, ev) {
-			const sid = modalMap?.section;
-			return Promise.resolve(origModalSave.call(this, modalMap, ev)).then(res => {
-				if (sid)
-					syncHistoryFromUci(sid);
-				return res;
-			});
-		};
-
 		const origRemove = s.handleRemove;
 		s.handleRemove = function(section_id, ev) {
+			const prevActive = getActiveId();
+			const wasActive = prevActive === section_id;
+			if (wasActive)
+				uci.set('singgate', 'config', 'active_node', 'disabled');
 			return Promise.resolve(origRemove.call(this, section_id, ev)).then(res => {
-				if (getActiveId() === section_id)
-					uci.set('singgate', 'config', 'active_node', 'disabled');
 				refreshActiveUI();
 				return res;
+			}, err => {
+				if (wasActive)
+					uci.set('singgate', 'config', 'active_node', prevActive);
+				throw err;
 			});
 		};
 
@@ -558,30 +479,6 @@ return view.extend({
 			if (cfg?.depends) {
 				for (const d of cfg.depends)
 					Array.isArray(d) ? opt.depends(d[0], d[1]) : opt.depends(d);
-			}
-			if (cls === form.Value) {
-				if (cfg?.password) {
-					opt.renderWidget = function(section_id, option_index, cfgvalue) {
-						return Promise.resolve(form.Value.prototype.renderWidget.call(this, section_id, option_index, cfgvalue)).then(el => {
-							const input = el?.querySelector?.('input');
-							if (input)
-								input.setAttribute('autocomplete', 'new-password');
-							return el;
-						});
-					};
-				} else if (HISTORY_FIELDS.has(name)) {
-					opt.renderWidget = function(section_id, option_index, cfgvalue) {
-						return Promise.resolve(form.Value.prototype.renderWidget.call(this, section_id, option_index, cfgvalue)).then(el => {
-							const input = el?.querySelector?.('input.cbi-input-text');
-							if (input) {
-								input.setAttribute('name', 'singgate_node_' + name);
-								input.setAttribute('autocomplete', 'on');
-								input.setAttribute('list', ensureHistoryDatalist(name));
-							}
-							return el;
-						});
-					};
-				}
 			}
 			return opt;
 		};
