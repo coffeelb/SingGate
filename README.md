@@ -17,8 +17,8 @@ Instead of bloated multi-node `selector`/`urltest` policy generators, SingGate c
   - Built-in client-side share-link importer supporting batch line-by-line parsing for `vless://`, `hy2://`, `hysteria2://`, `trojan://`, `ss://`, `tuic://`, `anytls://`, `socks://`, and `socks5://`.
 
 - **Skeleton JSON/JSONC & Non-Intrusive Runtime Assembly (`Configuration editor`)**
-  - Keeps `/etc/singgate/config.json` (including comments) strictly for your DNS, routing, `rule_set`, and `http_clients` skeleton (`dns-in` + `direct-out`), rejecting proxy outbounds/endpoints, `tproxy`/`tun` inbounds, `clash_api`/`api` services, `route.default_mark`, and top-level `"log"` inside the skeleton JSON, and validating with `sing-box check` (`--skeleton`) before saving.
-  - At runtime, `config-helper.uc` compiles the selected node as `main-out` and dynamically injects `tproxy-in` or `tun-in` (`singgate0`, `auto_route: false`, `auto_redirect: false`), `log` (`level`, `timestamp: true`, `output`), `route.default_mark`, custom domain rules, and the `api` service into `/var/run/singgate/singgate.json`.
+  - Keeps `/etc/singgate/config.json` (including comments) strictly for your DNS, routing, `rule_set`, and `http_clients` skeleton (`dns-in` + `direct-out`), rejecting proxy outbounds/endpoints, `tproxy`/`tun` inbounds, `clash_api`/`api` services, `route.default_mark`, `experimental.cache_file`, and top-level `"log"` inside the skeleton JSON, and validating with `sing-box check` (`--skeleton`) before saving.
+  - At runtime, `config-helper.uc` compiles the selected node as `main-out` and dynamically injects `tproxy-in` or `tun-in` (`singgate0`, `auto_route: false`, `auto_redirect: false`), `log` (`level`, `timestamp: true`, `output`), `route.default_mark`, `experimental.cache_file`, custom domain rules, and the `api` service into `/var/run/singgate/singgate.json`.
 
 - **Dedicated nftables Transparent Proxy & One-Click TProxy / TUN Switching**
   - Switch between **TProxy** (default, TCP + UDP on configurable port `7894`) and **TUN** (`singgate0`, configurable MTU `9000`) directly in **Proxy settings**.
@@ -84,7 +84,7 @@ make package/singgate/luci-app-singgate/compile V=s
 > [!IMPORTANT]
 > **Upgrading from 0.3.2 / earlier 0.3.3**:
 > - `singgate.config.enabled` has been replaced by `singgate.config.active_node` (the `99-singgate-uci` script automatically removes `enabled` and initializes `active_node`, `inbound_mode`, `tproxy_port`, `tun_mtu`, and `log_level`).
-> - Proxy nodes, `tproxy`/`tun` inbounds, `clash_api`/`api` services, `route.default_mark`, and top-level `"log"` are no longer defined inside `/etc/singgate/config.json`. If you upgraded with a previously saved `config.json`, recreate your proxy node under **Node management**, then remove those UI-managed sections from **Configuration editor** (or click **Load default config** and **Save**), and select the node in **Proxy settings**.
+> - Proxy nodes, `tproxy`/`tun` inbounds, `clash_api`/`api` services, `route.default_mark`, `experimental.cache_file`, and top-level `"log"` are no longer defined inside `/etc/singgate/config.json`. If you upgraded with a previously saved `config.json`, recreate your proxy node under **Node management**, then remove those UI-managed/runtime-injected sections from **Configuration editor** (or click **Load default config** and **Save**), and select the node in **Proxy settings**.
 
 ---
 

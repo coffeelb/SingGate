@@ -684,3 +684,7 @@ msgstr "控制面板由「代理设置」页面统一管理，请从 JSON 配置
 msgid "route.default_mark is managed automatically by SingGate. Remove it from the JSON configuration."
 msgstr "route.default_mark 由 SingGate 自动管理，请从 JSON 配置中移除。"
 
+msgid "experimental.cache_file is managed automatically by SingGate. Remove it from the JSON configuration."
+msgstr "experimental.cache_file 由 SingGate 自动管理，请从 JSON 配置中移除。"
+
+

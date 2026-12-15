@@ -126,12 +126,5 @@
       "tag": "main",
       "detour": "main-out"
     }
-  ],
-  "experimental": {
-    "cache_file": {
-      "enabled": true,
-      "path": "/var/run/singgate/cache.db",
-      "store_dns": true
-    }
-  }
+  ]
 }

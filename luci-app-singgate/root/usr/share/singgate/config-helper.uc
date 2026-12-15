@@ -301,6 +301,9 @@ function rejectSkeletonNodes(cfg) {
 	if (type(cfg.experimental) == 'object' && exists(cfg.experimental, 'clash_api'))
 		fail('Dashboard settings are managed on the Proxy settings page. Remove clash_api and api services from the JSON configuration.');
 
+	if (type(cfg.experimental) == 'object' && exists(cfg.experimental, 'cache_file'))
+		fail('experimental.cache_file is managed automatically by SingGate. Remove it from the JSON configuration.');
+
 	if (type(cfg.services) == 'array') {
 		for (let svc in cfg.services) {
 			if (type(svc) != 'object')
@@ -898,6 +901,14 @@ function cmdPrepare(src, dst, opts) {
 	if (type(cfg.route) != 'object')
 		cfg.route = {};
 	cfg.route.default_mark = coreMark;
+
+	if (type(cfg.experimental) != 'object')
+		cfg.experimental = {};
+	cfg.experimental.cache_file = {
+		enabled: true,
+		path: '/var/run/singgate/cache.db',
+		store_dns: true
+	};
 
 	if (panelEnabled) {
 		if (type(cfg.services) != 'array')
