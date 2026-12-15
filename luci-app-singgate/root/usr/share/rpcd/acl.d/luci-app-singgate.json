@@ -11,7 +11,7 @@
     },
     "write": {
       "ubus": {
-        "singgate": [ "service_action", "check_config", "save_config", "save_domains", "update_cn" ]
+        "singgate": [ "service_action", "check_config", "save_config", "check_nodes", "set_log_level", "save_domains", "update_cn" ]
       },
       "uci": [ "singgate" ]
     }

@@ -22,6 +22,7 @@ const updateCn = rpc.declare({ object: 'singgate', method: 'update_cn', reject: 
 const readDomains = rpc.declare({ object: 'singgate', method: 'read_domains', reject: true });
 const saveDomains = rpc.declare({ object: 'singgate', method: 'save_domains', params: [ 'direct', 'proxy' ], reject: true });
 const serviceAction = rpc.declare({ object: 'singgate', method: 'service_action', params: [ 'action' ], reject: true });
+const checkNodes = rpc.declare({ object: 'singgate', method: 'check_nodes', params: [ 'payload' ], reject: true });
 
 const STATUS_CSS = `
 .singgate-status-bar { display: flex; flex-wrap: wrap; gap: 8px 40px; padding: 10px 0; }
@@ -250,9 +251,38 @@ return view.extend({
 		s.tab('domains', _('Domain rules'));
 
 		let o;
-		o = s.taboption('general', form.Flag, 'enabled', _('Proxy switch'),
-			_('Enable SingGate and start on boot.'));
+		o = s.taboption('general', form.ListValue, 'active_node', _('Active node'),
+			_('Select a proxy node to enable SingGate, or choose Disabled to stop the service.'));
+		o.value('disabled', _('Disabled'));
+		for (const sec of uci.sections('singgate', 'node')) {
+			const proto = (sec.type || '').toUpperCase();
+			o.value(sec['.name'], proto ? '%s (%s)'.format(sec.label || sec['.name'], proto) : (sec.label || sec['.name']));
+		}
+		o.default = 'disabled';
 		o.rmempty = false;
+
+		o = s.taboption('general', form.ListValue, 'inbound_mode', _('Inbound mode'),
+			_('Select transparent proxy inbound mode.'));
+		o.value('tproxy', 'TProxy');
+		o.value('tun', 'TUN');
+		o.default = 'tproxy';
+		o.rmempty = false;
+
+		o = s.taboption('general', form.Value, 'tproxy_port', _('TProxy port'));
+		o.datatype = 'port';
+		o.placeholder = '7894';
+		o.default = '7894';
+		o.rmempty = false;
+		o.retain = true;
+		o.depends('inbound_mode', 'tproxy');
+
+		o = s.taboption('general', form.Value, 'tun_mtu', _('TUN MTU'));
+		o.datatype = 'range(576,65535)';
+		o.placeholder = '9000';
+		o.default = '9000';
+		o.rmempty = false;
+		o.retain = true;
+		o.depends('inbound_mode', 'tun');
 
 		o = s.taboption('general', form.Value, 'ports', _('Routing ports'),
 			_('Specify ports to proxy, separated by commas.'));
@@ -434,6 +464,28 @@ return view.extend({
 			nextDirect = domainFiles.direct;
 			nextProxy = domainFiles.proxy;
 			return m.save(async () => {
+				const activeNode = uci.get('singgate', 'config', 'active_node') || 'disabled';
+				if (activeNode && activeNode !== 'disabled') {
+					const nodeSec = uci.get('singgate', activeNode);
+					if (!nodeSec || nodeSec['.type'] !== 'node')
+						throw new Error(_('Selected active node does not exist.'));
+					const payload = JSON.stringify({
+						active_node: activeNode,
+						inbound_mode: uci.get('singgate', 'config', 'inbound_mode') || 'tproxy',
+						tproxy_port: uci.get('singgate', 'config', 'tproxy_port') || '7894',
+						tun_mtu: uci.get('singgate', 'config', 'tun_mtu') || '9000',
+						ipv6_support: uci.get('singgate', 'config', 'ipv6_support') ?? '1',
+						log_level: uci.get('singgate', 'config', 'log_level') || 'error',
+						panel_enabled: uci.get('singgate', 'config', 'panel_enabled') || '0',
+						panel_port: uci.get('singgate', 'config', 'panel_port') || '9091',
+						panel_secret: uci.get('singgate', 'config', 'panel_secret') || '',
+						node: nodeSec
+					});
+					const chk = await checkNodes(payload);
+					if (!chk?.ok)
+						throw new Error(rpcError(chk, _('Configuration validation failed.')));
+				}
+
 				const dNorm = normDomainText(nextDirect);
 				const pNorm = normDomainText(nextProxy);
 				if (dNorm === normDomainText(domainFiles.direct) && pNorm === normDomainText(domainFiles.proxy))

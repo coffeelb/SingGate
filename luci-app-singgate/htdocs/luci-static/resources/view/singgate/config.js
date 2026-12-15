@@ -167,7 +167,7 @@ return view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', _('Configuration editor')),
 				E('div', { 'class': 'cbi-section-descr' },
-					_('Edit the sing-box JSON configuration directly. It is validated with "sing-box check" before it is saved.')),
+					_('Edit the sing-box DNS, routing, and skeleton JSON configuration directly. Proxy nodes are managed on the Nodes page, and inbound mode/port/MTU are configured on the Proxy settings page.')),
 				E('div', { 'class': 'cbi-section-node', 'style': 'padding: 1em' }, [
 					editor,
 					E('div', { 'style': 'display:flex; gap:.5em; flex-wrap:wrap; margin-top:.75em' }, [

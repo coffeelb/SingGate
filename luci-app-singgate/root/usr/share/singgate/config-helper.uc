@@ -272,50 +272,272 @@ function hasValidPeers(peers) {
 	return false;
 }
 
-function validateOutbounds(cfg) {
-	const nonProxy = [ 'direct', 'block', 'dns', 'selector', 'urltest' ];
-	let validOutbounds = 0;
+function rejectSkeletonNodes(cfg) {
+	const allowedOutbounds = [ 'direct', 'block', 'dns' ];
 
 	if (type(cfg.outbounds) == 'array') {
 		for (let ob in cfg.outbounds) {
-			if (type(ob) != 'object' || type(ob.type) != 'string')
+			if (type(ob) != 'object')
 				continue;
-			const t = lc(ob.type);
-			if (index(nonProxy, t) >= 0)
-				continue;
-			if (type(ob.peers) == 'array') {
-				if (hasValidPeers(ob.peers))
-					validOutbounds++;
-			} else if (ob.server != null) {
-				if (!isPlaceholderHost(ob.server))
-					validOutbounds++;
-			} else if (t == 'tor' || t == 'tailscale') {
-				validOutbounds++;
-			}
+			const t = type(ob.type) == 'string' ? lc(ob.type) : '';
+			if (ob.tag == 'main-out' || index(allowedOutbounds, t) < 0)
+				fail('Proxy nodes are managed on the Nodes page. Remove proxy outbounds from the JSON configuration.');
 		}
 	}
 
 	if (type(cfg.endpoints) == 'array') {
 		for (let ep in cfg.endpoints) {
-			if (type(ep) != 'object' || type(ep.type) != 'string')
+			if (type(ep) != 'object')
 				continue;
-			const t = lc(ep.type);
-			if (match(t, /-server$/))
-				continue;
-			if (type(ep.peers) == 'array' || type(ep.servers) == 'array') {
-				if (hasValidPeers(ep.peers) || hasValidPeers(ep.servers))
-					validOutbounds++;
-			} else if (ep.server != null) {
-				if (!isPlaceholderHost(ep.server))
-					validOutbounds++;
-			} else if (t == 'tailscale') {
-				validOutbounds++;
-			}
+			const t = type(ep.type) == 'string' ? lc(ep.type) : '';
+			if (ep.tag == 'main-out' || !match(t, /-server$/))
+				fail('Proxy nodes are managed on the Nodes page. Remove proxy endpoints from the JSON configuration.');
 		}
 	}
+}
 
-	if (!validOutbounds)
-		fail('No valid proxy nodes configured. Replace the template placeholder with a real server.');
+function nonEmpty(v) {
+	return type(v) == 'string' ? length(trim(v)) > 0 : (v != null && v != '');
+}
+
+function parseNodePort(val, label) {
+	const p = int(val ?? 0);
+	if (p < 1 || p > 65535)
+		fail((label || 'Node') + ': server port must be between 1 and 65535.');
+	return p;
+}
+
+function requireServer(val, label) {
+	const s = trim('' + (val ?? ''));
+	if (!length(s) || isPlaceholderHost(s))
+		fail((label || 'Node') + ': server address is required.');
+	return s;
+}
+
+function buildTls(node, required) {
+	const t = lc('' + (node.type ?? ''));
+	const sec = lc('' + (node.security ?? ''));
+	const isReality = (t == 'vless' && sec == 'reality');
+	const enabled = required || isReality || (sec == 'tls') || (sec == '' && node.tls == '1');
+	if (!enabled)
+		return null;
+
+	const tls = { enabled: true };
+	if (nonEmpty(node.tls_sni))
+		tls.server_name = trim('' + node.tls_sni);
+	if (node.tls_insecure == '1' && !isReality)
+		tls.insecure = true;
+	if (nonEmpty(node.tls_alpn) && !isReality) {
+		const alpn = splitTokens(node.tls_alpn);
+		if (length(alpn))
+			tls.alpn = alpn;
+	}
+	if (isReality) {
+		const pk = trim('' + (node.reality_public_key ?? ''));
+		if (!length(pk))
+			fail((node.label || 'VLESS') + ': Reality public key is required.');
+		tls.reality = {
+			enabled: true,
+			public_key: pk
+		};
+		if (nonEmpty(node.reality_short_id))
+			tls.reality.short_id = trim('' + node.reality_short_id);
+		const fp = trim('' + (node.utls_fingerprint ?? '')) || 'chrome';
+		tls.utls = { enabled: true, fingerprint: fp };
+	} else if (node.utls_enabled == '1') {
+		const fp = trim('' + (node.utls_fingerprint ?? '')) || 'chrome';
+		tls.utls = { enabled: true, fingerprint: fp };
+	}
+	return tls;
+}
+
+function buildTransport(node) {
+	const tr = lc(trim('' + (node.transport ?? '')));
+	if (!length(tr) || tr == 'tcp')
+		return null;
+	if (tr == 'ws') {
+		const out = { type: 'ws', path: nonEmpty(node.ws_path) ? trim('' + node.ws_path) : '/' };
+		if (nonEmpty(node.ws_host))
+			out.headers = { Host: trim('' + node.ws_host) };
+		return out;
+	}
+	if (tr == 'grpc') {
+		const out = { type: 'grpc' };
+		if (nonEmpty(node.grpc_service_name))
+			out.service_name = trim('' + node.grpc_service_name);
+		return out;
+	}
+	if (tr == 'httpupgrade') {
+		const out = { type: 'httpupgrade' };
+		if (nonEmpty(node.httpupgrade_path))
+			out.path = trim('' + node.httpupgrade_path);
+		if (nonEmpty(node.httpupgrade_host))
+			out.host = trim('' + node.httpupgrade_host);
+		return out;
+	}
+	fail((node.label || 'Node') + ': unsupported transport "' + tr + '".');
+}
+
+function compileNode(node) {
+	if (type(node) != 'object')
+		fail('Invalid proxy node definition.');
+	const label = nonEmpty(node.label) ? trim('' + node.label) : 'Node';
+	const t = lc(trim('' + (node.type ?? '')));
+	if (!length(t))
+		fail(label + ': protocol type is required.');
+
+	if (t == 'raw') {
+		const rawText = '' + (node.raw_json ?? '');
+		if (!length(trim(rawText)))
+			fail(label + ': raw outbound JSON is required.');
+		let obj;
+		try {
+			obj = json(stripJsonc(rawText));
+		} catch (e) {
+			fail(label + ': invalid raw JSON: ' + e);
+		}
+		if (type(obj) != 'object' || type(obj.type) != 'string' || !length(trim(obj.type)))
+			fail(label + ': raw JSON must be an object with a valid "type" field.');
+		const rt = lc(trim(obj.type));
+		if (index([ 'direct', 'block', 'dns', 'selector', 'urltest' ], rt) >= 0 || match(rt, /-server$/))
+			fail(label + ': raw JSON type "' + rt + '" cannot be used as a proxy node.');
+		if (obj.server != null && isPlaceholderHost(obj.server))
+			fail(label + ': replace placeholder server in raw JSON.');
+		if (type(obj.peers) == 'array' && !hasValidPeers(obj.peers))
+			fail(label + ': raw JSON peers must contain a valid server address.');
+		obj.tag = 'main-out';
+		return { kind: (rt == 'wireguard' || rt == 'tailscale') ? 'endpoint' : 'outbound', data: obj };
+	}
+
+	const server = requireServer(node.server, label);
+	const server_port = parseNodePort(node.server_port, label);
+
+	if (t == 'hysteria2') {
+		if (!nonEmpty(node.password))
+			fail(label + ': password is required.');
+		const ob = {
+			type: 'hysteria2',
+			tag: 'main-out',
+			server,
+			server_port,
+			password: '' + node.password,
+			tls: buildTls(node, true)
+		};
+		const up = int(node.up_mbps ?? 0);
+		const down = int(node.down_mbps ?? 0);
+		if (up > 0) ob.up_mbps = up;
+		if (down > 0) ob.down_mbps = down;
+		if (node.obfs_type == 'salamander' && nonEmpty(node.obfs_password))
+			ob.obfs = { type: 'salamander', password: '' + node.obfs_password };
+		return { kind: 'outbound', data: ob };
+	}
+
+	if (t == 'vless') {
+		const uuid = trim('' + (node.uuid ?? ''));
+		if (!length(uuid))
+			fail(label + ': UUID is required.');
+		const ob = { type: 'vless', tag: 'main-out', server, server_port, uuid };
+		if (nonEmpty(node.flow))
+			ob.flow = trim('' + node.flow);
+		if (nonEmpty(node.packet_encoding))
+			ob.packet_encoding = trim('' + node.packet_encoding);
+		const tr = buildTransport(node);
+		if (tr) ob.transport = tr;
+		const tls = buildTls(node, false);
+		if (tls) ob.tls = tls;
+		return { kind: 'outbound', data: ob };
+	}
+
+	if (t == 'trojan') {
+		if (!nonEmpty(node.password))
+			fail(label + ': password is required.');
+		const ob = { type: 'trojan', tag: 'main-out', server, server_port, password: '' + node.password };
+		const tr = buildTransport(node);
+		if (tr) ob.transport = tr;
+		const tls = buildTls(node, node.security != 'none');
+		if (tls) ob.tls = tls;
+		return { kind: 'outbound', data: ob };
+	}
+
+	if (t == 'shadowsocks') {
+		const method = trim('' + (node.method ?? ''));
+		if (!length(method))
+			fail(label + ': encryption method is required.');
+		if (!nonEmpty(node.password))
+			fail(label + ': password is required.');
+		return {
+			kind: 'outbound',
+			data: { type: 'shadowsocks', tag: 'main-out', server, server_port, method, password: '' + node.password }
+		};
+	}
+
+	if (t == 'tuic') {
+		const uuid = trim('' + (node.uuid ?? ''));
+		if (!length(uuid))
+			fail(label + ': UUID is required.');
+		const ob = {
+			type: 'tuic',
+			tag: 'main-out',
+			server,
+			server_port,
+			uuid,
+			tls: buildTls(node, true)
+		};
+		if (nonEmpty(node.password))
+			ob.password = '' + node.password;
+		if (nonEmpty(node.congestion_control))
+			ob.congestion_control = trim('' + node.congestion_control);
+		if (nonEmpty(node.udp_relay_mode))
+			ob.udp_relay_mode = trim('' + node.udp_relay_mode);
+		if (node.zero_rtt_handshake == '1')
+			ob.zero_rtt_handshake = true;
+		return { kind: 'outbound', data: ob };
+	}
+
+	if (t == 'anytls') {
+		if (!nonEmpty(node.password))
+			fail(label + ': password is required.');
+		const ob = {
+			type: 'anytls',
+			tag: 'main-out',
+			server,
+			server_port,
+			password: '' + node.password,
+			tls: buildTls(node, true)
+		};
+		if (nonEmpty(node.idle_session_check_interval))
+			ob.idle_session_check_interval = trim('' + node.idle_session_check_interval);
+		if (nonEmpty(node.idle_session_timeout))
+			ob.idle_session_timeout = trim('' + node.idle_session_timeout);
+		const minIdle = int(node.min_idle_session ?? 0);
+		if (minIdle > 0)
+			ob.min_idle_session = minIdle;
+		return { kind: 'outbound', data: ob };
+	}
+
+	if (t == 'socks') {
+		const ob = { type: 'socks', tag: 'main-out', server, server_port };
+		if (nonEmpty(node.socks_version))
+			ob.version = trim('' + node.socks_version);
+		if (nonEmpty(node.username))
+			ob.username = '' + node.username;
+		if (nonEmpty(node.password))
+			ob.password = '' + node.password;
+		return { kind: 'outbound', data: ob };
+	}
+
+	if (t == 'http') {
+		const ob = { type: 'http', tag: 'main-out', server, server_port };
+		if (nonEmpty(node.username))
+			ob.username = '' + node.username;
+		if (nonEmpty(node.password))
+			ob.password = '' + node.password;
+		const tls = buildTls(node, false);
+		if (tls) ob.tls = tls;
+		return { kind: 'outbound', data: ob };
+	}
+
+	fail(label + ': unsupported protocol "' + t + '".');
 }
 
 function loadRuleFile(path) {
@@ -517,67 +739,133 @@ function injectDomains(cfg, uci) {
 	}
 }
 
-function cmdPrepare(src, dst) {
+function loadOverrides(overridePath) {
+	const path = overridePath || getenv('OVERRIDE_FILE');
+	if (!path)
+		return null;
+	const raw = fs.readfile(path);
+	if (raw == null)
+		fail('Could not read override file.');
+	let ov;
+	try {
+		ov = json(raw);
+	} catch (e) {
+		fail('Invalid override JSON: ' + e);
+	}
+	return type(ov) == 'object' ? ov : null;
+}
+
+function cmdPrepare(src, dst, opts) {
 	const cfg = loadConfig(src);
 	rejectFakeIp(cfg);
-	validateOutbounds(cfg);
-
-	if (type(cfg.inbounds) != 'array')
-		fail('Configuration must define an inbounds array with a single tun or tproxy inbound.');
-
-	let tunCount = 0;
-	let tunInbound = null;
-	let tproxyCount = 0;
-	let tproxyInbound = null;
-	for (let ib in cfg.inbounds) {
-		if (type(ib) != 'object')
-			continue;
-		if (ib.type == 'tun') {
-			tunCount++;
-			tunInbound = ib;
-		} else if (ib.type == 'tproxy') {
-			tproxyCount++;
-			tproxyInbound = ib;
-		}
-	}
-	if (!((tunCount == 1 && tproxyCount == 0) || (tproxyCount == 1 && tunCount == 0)))
-		fail('Use a JSON configuration with a single tun or tproxy inbound.');
-
-	if (tproxyInbound != null) {
-		const tp = tproxyInbound.listen_port;
-		if (type(tp) != 'int' || tp < 1 || tp > 65535)
-			fail('tproxy inbound must specify a valid listen_port (1-65535).');
-		if (tproxyInbound.network != null && tproxyInbound.network != '') {
-			const nets = type(tproxyInbound.network) == 'array' ? tproxyInbound.network : [ tproxyInbound.network ];
-			if (index(nets, 'tcp') < 0 || index(nets, 'udp') < 0)
-				fail('tproxy inbound must accept both tcp and udp (omit "network").');
-		}
-		if (tproxyInbound.listen == null || tproxyInbound.listen == '')
-			tproxyInbound.listen = '::';
-	}
+	rejectSkeletonNodes(cfg);
 
 	const uci = cursor();
+	const ov = loadOverrides(opts?.override);
+	const cfgOpt = (k, def) => ov?.[k] ?? uci.get('singgate', 'config', k) ?? def;
+	const checkSkeleton = !!opts?.skeleton || getenv('CHECK_SKELETON') == '1';
 	const tunDev = getenv('TUN_DEVICE') || 'singgate0';
 	const coreMark = int(getenv('CORE_MARK') || '134217728');
 	const coreLogFile = getenv('CORE_LOG_FILE');
-	const panelEnabled = (getenv('PANEL_ENABLED') ?? uci.get('singgate', 'config', 'panel_enabled')) == '1';
-	const rawPort = int(getenv('PANEL_PORT') ?? uci.get('singgate', 'config', 'panel_port') ?? '9091');
+
+	const activeNodeId = '' + cfgOpt('active_node', 'disabled');
+	let builtNode = null;
+	if (type(ov?.node) == 'object') {
+		builtNode = compileNode(ov.node);
+	} else if (activeNodeId != '' && activeNodeId != 'disabled') {
+		const sec = uci.get_all('singgate', activeNodeId);
+		if (type(sec) != 'object' || sec['.type'] != 'node')
+			fail('Selected proxy node does not exist.');
+		builtNode = compileNode(sec);
+	} else if (checkSkeleton) {
+		builtNode = {
+			kind: 'outbound',
+			data: { type: 'socks', tag: 'main-out', server: '127.0.0.1', server_port: 1080 }
+		};
+	} else {
+		fail('No active proxy node selected.');
+	}
+
+	if (builtNode.kind == 'endpoint') {
+		if (type(cfg.endpoints) != 'array')
+			cfg.endpoints = [];
+		push(cfg.endpoints, builtNode.data);
+	} else {
+		if (type(cfg.outbounds) != 'array')
+			cfg.outbounds = [];
+		push(cfg.outbounds, builtNode.data);
+	}
+
+	const inboundMode = lc(trim('' + cfgOpt('inbound_mode', 'tproxy')));
+	if (inboundMode != 'tproxy' && inboundMode != 'tun')
+		fail('Inbound mode must be "tproxy" or "tun".');
+
+	const ipv6Support = cfgOpt('ipv6_support', '1') != '0';
+	const keptInbounds = [];
+	let dnsInPort = 0;
+	if (type(cfg.inbounds) == 'array') {
+		for (let ib in cfg.inbounds) {
+			if (type(ib) != 'object' || ib.type == 'tproxy' || ib.type == 'tun')
+				continue;
+			if (ib.tag == 'dns-in' && type(ib.listen_port) == 'int' && ib.listen_port >= 1 && ib.listen_port <= 65535)
+				dnsInPort = ib.listen_port;
+			push(keptInbounds, ib);
+		}
+	}
+	if (!dnsInPort) {
+		dnsInPort = 1054;
+		push(keptInbounds, {
+			type: 'direct',
+			tag: 'dns-in',
+			listen: '127.0.0.1',
+			listen_port: dnsInPort
+		});
+	}
+
+	let proxyInbound;
+	if (inboundMode == 'tproxy') {
+		const tp = int(cfgOpt('tproxy_port', '7894'));
+		if (tp < 1 || tp > 65535)
+			fail('TProxy listen port must be between 1 and 65535.');
+		if (tp == dnsInPort)
+			fail('TProxy listen port cannot conflict with dns-in port (' + dnsInPort + ').');
+		proxyInbound = {
+			type: 'tproxy',
+			tag: 'tproxy-in',
+			listen: ipv6Support ? '::' : '0.0.0.0',
+			listen_port: tp
+		};
+	} else {
+		const mtu = int(cfgOpt('tun_mtu', '9000'));
+		if (mtu < 576 || mtu > 65535)
+			fail('TUN MTU must be between 576 and 65535.');
+		proxyInbound = {
+			type: 'tun',
+			tag: 'tun-in',
+			interface_name: tunDev,
+			address: ipv6Support ? [ '172.19.0.1/30', 'fdfe:dcba:9876::1/126' ] : [ '172.19.0.1/30' ],
+			mtu,
+			auto_route: false,
+			auto_redirect: false
+		};
+	}
+	cfg.inbounds = [ proxyInbound, ...keptInbounds ];
+
+	const panelEnabled = (getenv('PANEL_ENABLED') ?? cfgOpt('panel_enabled', '0')) == '1';
+	const rawPort = int(getenv('PANEL_PORT') ?? cfgOpt('panel_port', '9091'));
 	const panelPort = (rawPort >= 1 && rawPort <= 65535) ? rawPort : 9091;
-	const panelSecret = getenv('PANEL_SECRET') ?? uci.get('singgate', 'config', 'panel_secret') ?? '';
+	const panelSecret = getenv('PANEL_SECRET') ?? cfgOpt('panel_secret', '');
 
-	if (coreLogFile) {
-		if (type(cfg.log) != 'object')
-			cfg.log = {};
+	let logLevel = lc(trim('' + cfgOpt('log_level', 'error')));
+	if (index([ 'error', 'warn', 'info', 'debug' ], logLevel) < 0)
+		logLevel = 'error';
+	if (type(cfg.log) != 'object')
+		cfg.log = {};
+	cfg.log.level = logLevel;
+	if (coreLogFile)
 		cfg.log.output = coreLogFile;
-	} else if (type(cfg.log) == 'object') {
+	else
 		delete cfg.log.output;
-	}
-
-	if (tunInbound != null) {
-		tunInbound.interface_name = tunDev;
-		tunInbound.auto_route = false;
-		tunInbound.auto_redirect = false;
-	}
 
 	if (type(cfg.route) != 'object')
 		cfg.route = {};
@@ -910,13 +1198,25 @@ function cmdBuildCnNft(src, dst) {
 }
 
 const cmd = ARGV[0];
-if (cmd == 'prepare' && length(ARGV) == 3)
-	cmdPrepare(ARGV[1], ARGV[2]);
-else if (cmd == 'firewall' && length(ARGV) == 3)
+if (cmd == 'prepare') {
+	const opts = { skeleton: false, override: null };
+	const pos = [];
+	for (let i = 1; i < length(ARGV); i++) {
+		if (ARGV[i] == '--skeleton')
+			opts.skeleton = true;
+		else if (ARGV[i] == '--override' && i + 1 < length(ARGV))
+			opts.override = ARGV[++i];
+		else
+			push(pos, ARGV[i]);
+	}
+	if (length(pos) != 2)
+		fail('Usage: config-helper.uc prepare [--skeleton] [--override file] <src> <dst>');
+	cmdPrepare(pos[0], pos[1], opts);
+} else if (cmd == 'firewall' && length(ARGV) == 3)
 	cmdFirewall(ARGV[1], ARGV[2]);
 else if (cmd == 'build-cn-nft' && length(ARGV) == 3)
 	cmdBuildCnNft(ARGV[1], ARGV[2]);
 else if (cmd == 'dnsmasq-domains' && length(ARGV) == 1)
 	cmdDnsmasqDomains();
 else
-	fail('Usage: config-helper.uc <prepare src dst | firewall src dst | build-cn-nft src dst | dnsmasq-domains>');
+	fail('Usage: config-helper.uc <prepare [--skeleton] [--override file] src dst | firewall src dst | build-cn-nft src dst | dnsmasq-domains>');

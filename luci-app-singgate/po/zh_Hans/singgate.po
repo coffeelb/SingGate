@@ -359,3 +359,285 @@ msgstr "-- 添加 MAC 或 IP --"
 
 msgid "Conflicts with bypass list: %s"
 msgstr "与不代理（直连）客户端列表冲突：%s"
+
+msgid "Nodes"
+msgstr "节点管理"
+
+msgid "Active node"
+msgstr "当前节点"
+
+msgid "Select a proxy node to enable SingGate, or choose Disabled to stop the service."
+msgstr "选择一个代理节点以启用 SingGate，选择「已禁用」则停止服务。"
+
+msgid "Inbound mode"
+msgstr "入站模式"
+
+msgid "Select transparent proxy inbound mode."
+msgstr "选择透明代理的入站接管模式。"
+
+msgid "TProxy port"
+msgstr "TProxy 端口"
+
+msgid "TUN MTU"
+msgstr "TUN MTU"
+
+msgid "Selected active node does not exist."
+msgstr "所选节点不存在。"
+
+msgid "Configuration validation failed."
+msgstr "配置校验失败。"
+
+msgid "Edit the sing-box DNS, routing, and skeleton JSON configuration directly. Proxy nodes are managed on the Nodes page, and inbound mode/port/MTU are configured on the Proxy settings page."
+msgstr "直接编辑 sing-box 的 DNS、路由与骨架 JSON 配置。代理节点请在「节点管理」页面配置，入站模式、端口与 MTU 请在「代理设置」页面配置。"
+
+msgid "Log level"
+msgstr "日志级别"
+
+msgid "Unable to update log level."
+msgstr "无法更新日志级别。"
+
+msgid "Log level updated and SingGate restarted."
+msgstr "日志级别已更新，SingGate 已重启。"
+
+msgid "Log level updated."
+msgstr "日志级别已更新。"
+
+msgid "Invalid log level."
+msgstr "无效的日志级别。"
+
+msgid "Could not save log level."
+msgstr "无法保存日志级别。"
+
+msgid "Log level saved, but service restart failed."
+msgstr "日志级别已保存，但服务重启失败。"
+
+msgid "Select an active proxy node on the Proxy settings page first."
+msgstr "请先在「代理设置」页面选择一个代理节点。"
+
+msgid "Invalid validation payload."
+msgstr "无效的校验请求数据。"
+
+msgid "Validation payload exceeds size limit."
+msgstr "校验数据超出大小限制。"
+
+msgid "Proxy nodes are managed on the Nodes page. Remove proxy outbounds from the JSON configuration."
+msgstr "代理节点由「节点管理」页面统一管理，请从 JSON 配置中移除代理出站。"
+
+msgid "Proxy nodes are managed on the Nodes page. Remove proxy endpoints from the JSON configuration."
+msgstr "代理节点由「节点管理」页面统一管理，请从 JSON 配置中移除代理端点。"
+
+msgid "No active node"
+msgstr "未启用任何节点"
+
+msgid "Current: %s"
+msgstr "当前：%s"
+
+msgid "Total %d node(s)"
+msgstr "共 %d 个节点"
+
+msgid "Import share links"
+msgstr "导入分享链接"
+
+msgid "Paste one or more share links (one per line). Local parsing only; click Save & Apply after importing."
+msgstr "粘贴一条或多条分享链接（每行一条）。仅在本地解析，导入后请点击「保存并应用」。"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Paste at least one share link."
+msgstr "请至少粘贴一条分享链接。"
+
+msgid "Line %d: %s"
+msgstr "第 %d 行：%s"
+
+msgid "Imported %d node(s). Click Save & Apply to save permanently."
+msgstr "已导入 %d 个节点，请点击「保存并应用」保存。"
+
+msgid "Import"
+msgstr "导入"
+
+msgid "Edit node: %s"
+msgstr "编辑节点：%s"
+
+msgid "Node configuration"
+msgstr "节点配置"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "My Node"
+msgstr "我的节点"
+
+msgid "Protocol"
+msgstr "协议"
+
+msgid "Server & port"
+msgstr "服务器与端口"
+
+msgid "Transport / Security"
+msgstr "传输 / 安全"
+
+msgid "Server address"
+msgstr "服务器地址"
+
+msgid "Server port"
+msgstr "服务器端口"
+
+msgid "UUID"
+msgstr "UUID"
+
+msgid "Encryption method"
+msgstr "加密方式"
+
+msgid "SOCKS version"
+msgstr "SOCKS 版本"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Flow"
+msgstr "Flow 流控"
+
+msgid "None"
+msgstr "无"
+
+msgid "Packet encoding"
+msgstr "UDP 包编码"
+
+msgid "Default"
+msgstr "默认"
+
+msgid "Upload bandwidth (Mbps)"
+msgstr "上行带宽 (Mbps)"
+
+msgid "Download bandwidth (Mbps)"
+msgstr "下行带宽 (Mbps)"
+
+msgid "Obfuscation"
+msgstr "混淆"
+
+msgid "Obfuscation password"
+msgstr "混淆密码"
+
+msgid "Congestion control"
+msgstr "拥塞控制"
+
+msgid "UDP relay mode"
+msgstr "UDP 转发模式"
+
+msgid "0-RTT handshake"
+msgstr "0-RTT 握手"
+
+msgid "Idle check interval"
+msgstr "空闲检测间隔"
+
+msgid "Idle session timeout"
+msgstr "空闲会话超时"
+
+msgid "Min idle sessions"
+msgstr "最小空闲会话数"
+
+msgid "Transport"
+msgstr "传输协议"
+
+msgid "WebSocket path"
+msgstr "WebSocket 路径"
+
+msgid "WebSocket Host header"
+msgstr "WebSocket Host"
+
+msgid "gRPC service name"
+msgstr "gRPC 服务名"
+
+msgid "HTTPUpgrade path"
+msgstr "HTTPUpgrade 路径"
+
+msgid "HTTPUpgrade Host"
+msgstr "HTTPUpgrade Host"
+
+msgid "Transport security"
+msgstr "传输安全"
+
+msgid "Enable TLS"
+msgstr "启用 TLS"
+
+msgid "TLS SNI (server_name)"
+msgstr "TLS SNI (server_name)"
+
+msgid "Allow insecure TLS"
+msgstr "跳过证书校验 (insecure)"
+
+msgid "ALPN"
+msgstr "ALPN"
+
+msgid "Comma-separated ALPN list, e.g. h3 or h2,http/1.1."
+msgstr "多个 ALPN 用英文逗号分隔，例如 h3 或 h2,http/1.1。"
+
+msgid "Enable uTLS"
+msgstr "启用 uTLS"
+
+msgid "uTLS fingerprint"
+msgstr "uTLS 指纹"
+
+msgid "Reality Public Key"
+msgstr "Reality 公钥 (Public Key)"
+
+msgid "Reality Short ID"
+msgstr "Reality Short ID"
+
+msgid "Raw Outbound / Endpoint JSON"
+msgstr "原始 Outbound / Endpoint JSON"
+
+msgid "Paste a sing-box outbound or endpoint JSON object (e.g. WireGuard endpoint). \"tag\" will be overwritten as \"main-out\" at runtime."
+msgstr "粘贴 sing-box 的 outbound 或 endpoint JSON 片段（例如 WireGuard endpoint）。运行时会强制覆盖 \"tag\" 为 \"main-out\"。"
+
+msgid "Invalid JSON: %s"
+msgstr "JSON 格式无效：%s"
+
+msgid "JSON must be an object with a valid \"type\" field."
+msgstr "JSON 必须是包含有效 \"type\" 字段的对象。"
+
+msgid "Type \"%s\" cannot be used as a proxy node."
+msgstr "类型 \"%s\" 不能作为代理节点使用。"
+
+msgid "Node validation failed."
+msgstr "节点校验失败。"
+
+msgid "Invalid share link format."
+msgstr "无效的分享链接格式。"
+
+msgid "Invalid Shadowsocks link."
+msgstr "无效的 Shadowsocks 链接。"
+
+msgid "Invalid Shadowsocks credentials."
+msgstr "无效的 Shadowsocks 凭据。"
+
+msgid "Invalid Shadowsocks server address."
+msgstr "无效的 Shadowsocks 服务器地址。"
+
+msgid "Missing server credentials in link."
+msgstr "链接中缺少认证信息。"
+
+msgid "Invalid server address or port."
+msgstr "无效的服务器地址或端口。"
+
+msgid "Missing Hysteria2 password."
+msgstr "缺少 Hysteria2 密码。"
+
+msgid "Missing VLESS UUID."
+msgstr "缺少 VLESS UUID。"
+
+msgid "Missing Trojan password."
+msgstr "缺少 Trojan 密码。"
+
+msgid "Missing TUIC UUID."
+msgstr "缺少 TUIC UUID。"
+
+msgid "Missing AnyTLS password."
+msgstr "缺少 AnyTLS 密码。"
+
+msgid "Unsupported link scheme: %s"
+msgstr "不支持的链接协议：%s"

@@ -3,7 +3,11 @@
 if [ "$(uci -q get singgate.config)" != "singgate" ]; then
 	uci -q batch <<-EOF >/dev/null
 		set singgate.config=singgate
-		set singgate.config.enabled='0'
+		set singgate.config.active_node='disabled'
+		set singgate.config.inbound_mode='tproxy'
+		set singgate.config.tproxy_port='7894'
+		set singgate.config.tun_mtu='9000'
+		set singgate.config.log_level='error'
 		set singgate.config.ports='53, 80, 443, 853, 3478, 3479, 5222, 5349, 8443, 19302, 19305'
 		set singgate.config.panel_enabled='0'
 		set singgate.config.panel_port='9091'
@@ -18,7 +22,12 @@ if [ "$(uci -q get singgate.main)" = "singgate" ]; then
 	uci -q delete singgate.main
 fi
 
-uci -q get singgate.config.enabled >/dev/null || uci -q set singgate.config.enabled='0'
+uci -q get singgate.config.active_node >/dev/null || uci -q set singgate.config.active_node='disabled'
+uci -q get singgate.config.inbound_mode >/dev/null || uci -q set singgate.config.inbound_mode='tproxy'
+uci -q get singgate.config.tproxy_port >/dev/null || uci -q set singgate.config.tproxy_port='7894'
+uci -q get singgate.config.tun_mtu >/dev/null || uci -q set singgate.config.tun_mtu='9000'
+uci -q get singgate.config.log_level >/dev/null || uci -q set singgate.config.log_level='error'
+uci -q delete singgate.config.enabled 2>/dev/null
 uci -q commit singgate
 /etc/init.d/singgate enable 2>/dev/null
 

@@ -10,14 +10,19 @@
     "order": 10,
     "action": { "type": "view", "path": "singgate/setting" }
   },
+  "admin/services/singgate/node": {
+    "title": "Nodes",
+    "order": 15,
+    "action": { "type": "view", "path": "singgate/node" }
+  },
   "admin/services/singgate/config": {
     "title": "Configuration editor",
-    "order": 15,
+    "order": 20,
     "action": { "type": "view", "path": "singgate/config" }
   },
   "admin/services/singgate/status": {
     "title": "Status & logs",
-    "order": 20,
+    "order": 25,
     "action": { "type": "view", "path": "singgate/status" }
   }
 }

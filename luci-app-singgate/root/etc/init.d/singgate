@@ -118,27 +118,30 @@ update_cn() (
 )
 
 start_service() {
-	local enabled PROXY_MODE IPV6_ENABLE DNS_PORT dnsmasq_file
+	local active_node src_config PROXY_MODE IPV6_ENABLE DNS_PORT dnsmasq_file
 	config_load singgate
-	config_get_bool enabled config enabled 0
-	[ "$enabled" = 1 ] || return 0
+	config_get active_node config active_node "disabled"
+	[ -n "$active_node" ] && [ "$active_node" != "disabled" ] || return 0
 
 	START_FAILED=1
 	mkdir -p -m 0700 "$RUN_DIR" "$LOG_DIR" || return 1
 	: > "$LOG_FILE"
 	: > "$CORE_LOG_FILE"
 
-	if [ ! -x "$CORE" ] || [ ! -s "$CONFIG" ]; then
-		log "Missing sing-box executable or configuration at $CONFIG."
+	src_config="$CONFIG"
+	[ -s "$src_config" ] || src_config=/usr/share/singgate/config.default.json
+
+	if [ ! -x "$CORE" ] || [ ! -s "$src_config" ]; then
+		log "Missing sing-box executable or configuration at $src_config."
 		return 1
 	fi
 
 	if ! TUN_DEVICE="$TUN_DEVICE" CORE_MARK="$((CORE_MARK))" CORE_LOG_FILE="$CORE_LOG_FILE" \
-		ucode "$CONFIG_HELPER" prepare "$CONFIG" "$RUNTIME_CONFIG" 2>>"$LOG_FILE" ||
+		ucode "$CONFIG_HELPER" prepare "$src_config" "$RUNTIME_CONFIG" 2>>"$LOG_FILE" ||
 		! chmod 0600 "$RUNTIME_CONFIG" ||
 		! "$CORE" check --disable-color -D "$WORKDIR" -c "$RUNTIME_CONFIG" >>"$LOG_FILE" 2>&1; then
 		rm -f "$RUNTIME_CONFIG"
-		log 'Runtime configuration check failed. Review the error above or verify it on the Config page.'
+		log 'Runtime configuration check failed. Review the error above or verify settings and nodes.'
 		return 1
 	fi
 

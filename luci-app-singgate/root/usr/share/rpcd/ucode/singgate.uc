@@ -45,8 +45,17 @@ function formatValidationError(result) {
 	return error;
 }
 
-function validateConfig(source, runtime, done) {
-	return exec('/usr/bin/ucode', [ helper, 'prepare', source, runtime ], prep => {
+function validateConfig(source, runtime, opts, done) {
+	const params = [ helper, 'prepare' ];
+	if (opts?.skeleton)
+		push(params, '--skeleton');
+	if (opts?.override) {
+		push(params, '--override');
+		push(params, opts.override);
+	}
+	push(params, source, runtime);
+
+	return exec('/usr/bin/ucode', params, prep => {
 		if (!prep)
 			return done(failure('Could not run sing-box validation, or validation timed out.'));
 		if (prep.code != 0)
@@ -72,14 +81,19 @@ function status(request) {
 		const instance = state?.singgate?.instances?.main;
 		const cnStat = fs.stat(cnCache);
 		const uci = cursor();
+		const activeNode = uci.get('singgate', 'config', 'active_node') ?? 'disabled';
+		const enabled = activeNode != '' && activeNode != 'disabled';
+		const logLevel = uci.get('singgate', 'config', 'log_level') ?? 'error';
 		request.reply({
 			ok: true,
 			running: !!instance?.running,
 			pid: instance?.running ? instance.pid : null,
-			enabled: uci.get('singgate', 'config', 'enabled') == '1',
+			enabled,
+			active_node: activeNode,
+			log_level: index([ 'error', 'warn', 'info', 'debug' ], logLevel) >= 0 ? logLevel : 'error',
 			panel_enabled: uci.get('singgate', 'config', 'panel_enabled') == '1',
 			installed: fs.access(core, 'x'),
-			configured: !!fs.stat(config)?.size,
+			configured: enabled && uci.get('singgate', activeNode) == 'node',
 			cn_cached: !!cnStat?.size,
 			cn_mtime: cnStat?.size ? cnStat.mtime : null,
 			cn_bundled_date: readBundledCnDate()
@@ -146,7 +160,7 @@ function validateInput(request, save) {
 		return cleanup(failure('Could not write the temporary configuration file.'));
 
 	saving = true;
-	const deferred = validateConfig(candidate, runtime, error => {
+	const deferred = validateConfig(candidate, runtime, { skeleton: true }, error => {
 		if (error)
 			return request.reply(cleanup(error));
 
@@ -156,6 +170,86 @@ function validateInput(request, save) {
 		request.reply(cleanup(save ? { ok: true, content } : { ok: true }));
 	});
 	return deferred ?? cleanup(failure('Could not run sing-box validation, or validation timed out.'));
+}
+
+function checkNodes(request) {
+	const payload = request.args.payload;
+	if (saving)
+		return failure('Another configuration check is already in progress. Please try again shortly.');
+	if (type(payload) != 'string' || !length(trim(payload)) || index(payload, chr(0)) >= 0)
+		return failure('Invalid validation payload.');
+	if (length(payload) > maxSize * 4)
+		return failure('Validation payload exceeds size limit.');
+	if (!fs.access(core, 'x'))
+		return failure('sing-box core was not found.');
+
+	let parsed;
+	try {
+		parsed = json(payload);
+	} catch (e) {
+		return failure('Invalid validation payload.');
+	}
+	if (type(parsed) != 'object')
+		return failure('Invalid validation payload.');
+
+	const source = fs.stat(config)?.size ? config : template;
+	if (!fs.stat(source)?.size)
+		return failure('Could not read the configuration file.');
+
+	const temporary = fs.popen('/bin/mktemp -d /tmp/.singgate-check.XXXXXX');
+	if (!temporary)
+		return failure('Could not create a temporary directory.');
+
+	const staging = trim(temporary.read('line') ?? '');
+	if (temporary.close() != 0 || !length(staging))
+		return failure('Could not create a temporary directory.');
+
+	const overridePath = staging + '/override.json';
+	const runtime = staging + '/runtime.json';
+	const cleanup = result => {
+		fs.unlink(runtime);
+		fs.unlink(overridePath);
+		fs.rmdir(staging);
+		saving = false;
+		return result;
+	};
+
+	if (fs.writefile(overridePath, payload) != length(payload) || !fs.chmod(overridePath, 0o600))
+		return cleanup(failure('Could not write the temporary configuration file.'));
+
+	saving = true;
+	const deferred = validateConfig(source, runtime, { override: overridePath }, error => {
+		if (error)
+			return request.reply(cleanup(error));
+		request.reply(cleanup({ ok: true }));
+	});
+	return deferred ?? cleanup(failure('Could not run sing-box validation, or validation timed out.'));
+}
+
+function setLogLevel(request) {
+	const level = lc(trim('' + (request.args.level ?? '')));
+	if (index([ 'error', 'warn', 'info', 'debug' ], level) < 0)
+		return failure('Invalid log level.');
+
+	const uci = cursor();
+	uci.load('singgate');
+	uci.set('singgate', 'config', 'log_level', level);
+	if (!uci.commit('singgate'))
+		return failure('Could not save log level.');
+
+	return bus.defer('service', 'list', { name: 'singgate' }, (code, state) => {
+		const running = code == 0 && !!state?.singgate?.instances?.main?.running;
+		if (!running)
+			return request.reply({ ok: true, level, restarted: false });
+
+		if (!exec(init, [ 'restart' ], result => {
+			const detail = trim((result?.stderr ?? '') + (result?.stdout ?? ''));
+			request.reply(result?.code == 0
+				? { ok: true, level, restarted: true }
+				: failure('Log level saved, but service restart failed.', substr(detail, 0, 4096)));
+		}))
+			request.reply(failure('Log level saved, but service restart failed.'));
+	}) ?? { ok: true, level, restarted: false };
 }
 
 function connectionCheck(request) {
@@ -192,8 +286,10 @@ function serviceAction(request) {
 	if (action == 'start' || action == 'restart') {
 		if (!fs.access(core, 'x'))
 			return failure('sing-box core was not found.');
-		if (!fs.stat(config)?.size)
-			return failure('Save a JSON configuration on the Config page first.');
+		const uci = cursor();
+		const activeNode = uci.get('singgate', 'config', 'active_node') ?? 'disabled';
+		if (!activeNode || activeNode == 'disabled' || uci.get('singgate', activeNode) != 'node')
+			return failure('Select an active proxy node on the Proxy settings page first.');
 	}
 
 	return exec(init, [ action ], result => {
@@ -254,6 +350,8 @@ return {
 		read_config: { args: { defaults: false }, call: readConfig },
 		check_config: { args: { content: '' }, call: request => validateInput(request, false) },
 		save_config: { args: { content: '' }, call: request => validateInput(request, true) },
+		check_nodes: { args: { payload: '' }, call: checkNodes },
+		set_log_level: { args: { level: '' }, call: setLogLevel },
 		read_domains: { call: readDomains },
 		save_domains: { args: { direct: '', proxy: '' }, call: saveDomains },
 		service_action: { args: { action: '' }, call: serviceAction }

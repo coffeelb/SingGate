@@ -26,6 +26,17 @@ const serviceAction = rpc.declare({
 	params: [ 'action' ],
 	reject: true
 });
+const getStatus = rpc.declare({
+	object: 'singgate',
+	method: 'status',
+	reject: true
+});
+const setLogLevel = rpc.declare({
+	object: 'singgate',
+	method: 'set_log_level',
+	params: [ 'level' ],
+	reject: true
+});
 
 const STATUS_CSS = `
 .singgate-conn-bar {
@@ -62,10 +73,19 @@ html[data-darkmode="true"] .singgate-conn-status.muted { color: #9ca3af; backgro
 	gap: 8px;
 	margin-bottom: 10px;
 }
-.singgate-log-tabs {
+.singgate-log-tabs,
+.singgate-log-actions {
 	display: inline-flex;
+	align-items: center;
 	flex-wrap: wrap;
-	gap: 6px;
+	gap: 8px;
+}
+.singgate-log-level-label {
+	font-size: 12px;
+	color: #6b7280;
+}
+html[data-darkmode="true"] .singgate-log-level-label {
+	color: #9ca3af;
 }
 .singgate-log-error:empty {
 	display: none;
@@ -90,7 +110,11 @@ return view.extend({
 	handleSaveApply: null,
 	handleReset: null,
 
-	render() {
+	load() {
+		return L.resolveDefault(getStatus(), null);
+	},
+
+	render(statusRes) {
 		const logSources = {
 			singgate: { label: _('SingGate log'), file: SINGGATE_LOG_FILE, clearAction: 'clear_log' },
 			singbox: { label: _('sing-box log'), file: CORE_LOG_FILE, clearAction: 'clear_core_log' }
@@ -98,6 +122,7 @@ return view.extend({
 
 		let activeKey = 'singgate';
 		let pending = null;
+		let savedLevel = statusRes?.ok && statusRes.log_level ? statusRes.log_level : 'error';
 
 		const errorEl = E('p', { 'class': 'singgate-log-error', 'role': 'status' });
 		const textareaEl = E('textarea', {
@@ -158,6 +183,39 @@ return view.extend({
 				syncActiveLog(true);
 			}
 		}, meta.label));
+
+		const levelSelect = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width:auto; min-width:90px',
+			'aria-label': _('Log level'),
+			'change': async () => {
+				const nextLevel = levelSelect.value;
+				levelSelect.disabled = true;
+				try {
+					const res = await setLogLevel(nextLevel);
+					if (!res?.ok)
+						throw new Error([ res?.message ? _(res.message) : _('Unable to update log level.'), res?.detail ].filter(Boolean).join('\n'));
+					savedLevel = res.level || nextLevel;
+					if (res.restarted) {
+						pending = null;
+						await syncActiveLog(true);
+						ui.addNotification(null, E('p', _('Log level updated and SingGate restarted.')), 'info');
+					} else {
+						ui.addNotification(null, E('p', _('Log level updated.')), 'info');
+					}
+				}
+				catch (e) {
+					levelSelect.value = savedLevel;
+					ui.addNotification(null, E('p', e.message), 'danger');
+				}
+				finally {
+					levelSelect.disabled = false;
+				}
+			}
+		}, [ 'error', 'warn', 'info', 'debug' ].map(lv => E('option', {
+			'value': lv,
+			'selected': lv === savedLevel ? 'selected' : null
+		}, lv)));
 
 		const clearBtn = E('button', {
 			'type': 'button',
@@ -226,7 +284,11 @@ return view.extend({
 				E('div', { 'class': 'cbi-section-node', 'style': 'padding: 1em' }, [
 					E('div', { 'class': 'singgate-log-toolbar' }, [
 						E('div', { 'class': 'singgate-log-tabs' }, tabBtns),
-						clearBtn
+						E('div', { 'class': 'singgate-log-actions' }, [
+							E('span', { 'class': 'singgate-log-level-label' }, _('Log level')),
+							levelSelect,
+							clearBtn
+						])
 					]),
 					errorEl,
 					textareaEl,
