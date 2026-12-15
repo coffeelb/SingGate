@@ -1,8 +1,6 @@
 config singgate 'config'
 	option active_node 'disabled'
 	option inbound_mode 'tproxy'
-	option tproxy_port '7894'
-	option tun_mtu '9000'
 	option log_level 'error'
 	option ports '53, 80, 443, 853, 3478, 3479, 5222, 5349, 8443, 19302, 19305'
 	option panel_enabled '0'

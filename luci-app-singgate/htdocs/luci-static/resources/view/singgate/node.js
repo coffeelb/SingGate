@@ -707,8 +707,6 @@ return view.extend({
 
 			const cfgBase = {
 				inbound_mode: uci.get('singgate', 'config', 'inbound_mode') || 'tproxy',
-				tproxy_port: uci.get('singgate', 'config', 'tproxy_port') || '7894',
-				tun_mtu: uci.get('singgate', 'config', 'tun_mtu') || '9000',
 				ipv6_support: uci.get('singgate', 'config', 'ipv6_support') ?? '1',
 				log_level: uci.get('singgate', 'config', 'log_level') || 'error',
 				panel_enabled: uci.get('singgate', 'config', 'panel_enabled') || '0',

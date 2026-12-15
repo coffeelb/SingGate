@@ -348,12 +348,6 @@ msgstr "入站模式"
 msgid "Select transparent proxy inbound mode."
 msgstr "选择透明代理的入站接管模式。"
 
-msgid "TProxy port"
-msgstr "TProxy 端口"
-
-msgid "TUN MTU"
-msgstr "TUN MTU"
-
 msgid "Selected active node does not exist."
 msgstr "所选节点不存在。"
 
@@ -623,12 +617,6 @@ msgstr "配置更改已应用。"
 
 msgid "Inbound mode must be \"tproxy\" or \"tun\"."
 msgstr "入站模式必须是 \"tproxy\" 或 \"tun\"。"
-
-msgid "TProxy listen port must be between 1 and 65535."
-msgstr "TProxy 监听端口必须在 1 到 65535 之间。"
-
-msgid "TUN MTU must be between 576 and 65535."
-msgstr "TUN MTU 必须在 576 到 65535 之间。"
 
 msgid "No active proxy node selected."
 msgstr "未选择启用任何代理节点。"

@@ -21,7 +21,7 @@ Instead of bloated multi-node `selector`/`urltest` policy generators, SingGate c
   - At runtime, `config-helper.uc` compiles the selected node as `main-out` and dynamically injects `tproxy-in` or `tun-in` (`singgate0`, `auto_route: false`, `auto_redirect: false`), `log` (`level`, `timestamp: true`, `output`), `route.default_mark`, `experimental.cache_file`, custom domain rules, and the `api` service into `/var/run/singgate/singgate.json`.
 
 - **Dedicated nftables Transparent Proxy & One-Click TProxy / TUN Switching**
-  - Switch between **TProxy** (default, TCP + UDP on configurable port `7894`) and **TUN** (`singgate0`, configurable MTU `9000`) directly in **Proxy settings**.
+  - Switch between **TProxy** (default, TCP + UDP on port `7894`) and **TUN** (`singgate0`, MTU `9000`) directly in **Proxy settings**.
   - Manages its own `table inet singgate` firewall rules and policy routing without relying on sing-box's `auto_route` / `auto_redirect` (no `kmod-nft-queue` required).
   - **Official sing-box Mainland China IP Bypass**: Ships with a bundled mainland China IPv4/IPv6 CIDR dataset (`cn.nft`) generated from `SagerNet/sing-geoip` (`geoip-cn.srs`) with its snapshot date displayed in LuCI. One-click online updates download `geoip-cn.srs`, decompile it with `sing-box rule-set decompile`, and validate the generated nftables sets with `nft -c` before caching.
   - **Selective Port Interception**: Only intercepts common ports by default (`53, 80, 443, 853, 3478, 3479, 5222, 5349, 8443, 19302, 19305`) while bypassing bulk traffic.
@@ -83,7 +83,7 @@ make package/singgate/luci-app-singgate/compile V=s
 
 > [!IMPORTANT]
 > **Upgrading from 0.3.2 / earlier 0.3.3**:
-> - `singgate.config.enabled` has been replaced by `singgate.config.active_node` (the `99-singgate-uci` script automatically removes `enabled` and initializes `active_node`, `inbound_mode`, `tproxy_port`, `tun_mtu`, and `log_level`).
+> - `singgate.config.enabled` has been replaced by `singgate.config.active_node` (the `99-singgate-uci` script automatically removes `enabled`, `tproxy_port`, and `tun_mtu`, and initializes `active_node`, `inbound_mode`, and `log_level`).
 > - Proxy nodes, `tproxy`/`tun` inbounds, `clash_api`/`api` services, `route.default_mark`, `experimental.cache_file`, and top-level `"log"` are no longer defined inside `/etc/singgate/config.json`. If you upgraded with a previously saved `config.json`, recreate your proxy node under **Node management**, then remove those UI-managed/runtime-injected sections from **Configuration editor** (or click **Load default config** and **Save**), and select the node in **Proxy settings**.
 
 ---

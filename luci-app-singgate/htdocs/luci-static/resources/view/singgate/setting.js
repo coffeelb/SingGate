@@ -268,22 +268,6 @@ return view.extend({
 		o.default = 'tproxy';
 		o.rmempty = false;
 
-		o = s.taboption('general', form.Value, 'tproxy_port', _('TProxy port'));
-		o.datatype = 'port';
-		o.placeholder = '7894';
-		o.default = '7894';
-		o.rmempty = false;
-		o.retain = true;
-		o.depends('inbound_mode', 'tproxy');
-
-		o = s.taboption('general', form.Value, 'tun_mtu', _('TUN MTU'));
-		o.datatype = 'range(576,65535)';
-		o.placeholder = '9000';
-		o.default = '9000';
-		o.rmempty = false;
-		o.retain = true;
-		o.depends('inbound_mode', 'tun');
-
 		o = s.taboption('general', form.Value, 'ports', _('Routing ports'),
 			_('Specify ports to proxy, separated by commas.'));
 		o.rmempty = false;
@@ -472,8 +456,6 @@ return view.extend({
 					const payload = JSON.stringify({
 						active_node: activeNode,
 						inbound_mode: uci.get('singgate', 'config', 'inbound_mode') || 'tproxy',
-						tproxy_port: uci.get('singgate', 'config', 'tproxy_port') || '7894',
-						tun_mtu: uci.get('singgate', 'config', 'tun_mtu') || '9000',
 						ipv6_support: uci.get('singgate', 'config', 'ipv6_support') ?? '1',
 						log_level: uci.get('singgate', 'config', 'log_level') || 'error',
 						panel_enabled: uci.get('singgate', 'config', 'panel_enabled') || '0',

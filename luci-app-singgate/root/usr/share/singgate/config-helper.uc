@@ -856,9 +856,7 @@ function cmdPrepare(src, dst, opts) {
 
 	let proxyInbound;
 	if (inboundMode == 'tproxy') {
-		const tp = int(cfgOpt('tproxy_port', '7894'));
-		if (tp < 1 || tp > 65535)
-			fail('TProxy listen port must be between 1 and 65535.');
+		const tp = 7894;
 		if (tp == dnsInPort)
 			fail('TProxy listen port cannot conflict with dns-in port (' + dnsInPort + ').');
 		proxyInbound = {
@@ -868,15 +866,12 @@ function cmdPrepare(src, dst, opts) {
 			listen_port: tp
 		};
 	} else {
-		const mtu = int(cfgOpt('tun_mtu', '9000'));
-		if (mtu < 576 || mtu > 65535)
-			fail('TUN MTU must be between 576 and 65535.');
 		proxyInbound = {
 			type: 'tun',
 			tag: 'tun-in',
 			interface_name: tunDev,
 			address: ipv6Support ? [ '172.19.0.1/30', 'fdfe:dcba:9876::1/126' ] : [ '172.19.0.1/30' ],
-			mtu,
+			mtu: 9000,
 			auto_route: false,
 			auto_redirect: false
 		};
