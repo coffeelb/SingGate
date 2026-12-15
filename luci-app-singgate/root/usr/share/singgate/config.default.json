@@ -1,7 +1,4 @@
 {
-  "log": {
-    "timestamp": true
-  },
   "dns": {
     "servers": [
       {

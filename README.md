@@ -11,14 +11,14 @@ Instead of bloated multi-node `selector`/`urltest` policy generators, SingGate c
 
 ## Highlights & Features
 
-- **Single-Node Management & Local Share-Link Import (`Nodes`)**
+- **Single-Node Management & Local Share-Link Import (`Node management`)**
   - Manage proxy nodes cleanly on a dedicated page and pick the active node on **Proxy settings** (`active_node` also acts as the service master switch; selecting `Disabled` stops SingGate).
   - Supports **Hysteria2** (with Salamander obfuscation), **VLESS** (TCP / WebSocket / gRPC / HTTPUpgrade, TLS / Reality / uTLS, Flow), **Trojan**, **Shadowsocks** (including 2022 ciphers), **TUIC**, **AnyTLS**, **SOCKS** (5 / 4a / 4), **HTTP**, and **Raw Outbound / Endpoint JSON** (e.g. WireGuard or Tailscale endpoints, with `tag` overridden to `"main-out"` at runtime).
   - Built-in client-side share-link importer supporting batch line-by-line parsing for `vless://`, `hy2://`, `hysteria2://`, `trojan://`, `ss://`, `tuic://`, `anytls://`, `socks://`, and `socks5://`.
 
 - **Skeleton JSON/JSONC & Non-Intrusive Runtime Assembly (`Configuration editor`)**
-  - Keeps `/etc/singgate/config.json` (including comments) strictly for your DNS, routing, `rule_set`, and `http_clients` skeleton (`dns-in` + `direct-out`), rejecting proxy outbounds/endpoints inside the skeleton JSON and validating with `sing-box check` (`--skeleton`) before saving.
-  - At runtime, `config-helper.uc` compiles the selected node as `main-out` and dynamically injects `tproxy-in` or `tun-in` (`singgate0`, `auto_route: false`, `auto_redirect: false`), `log.level`, `route.default_mark`, custom domain rules, and the `api` service into `/var/run/singgate/singgate.json`.
+  - Keeps `/etc/singgate/config.json` (including comments) strictly for your DNS, routing, `rule_set`, and `http_clients` skeleton (`dns-in` + `direct-out`), rejecting proxy outbounds/endpoints, `tproxy`/`tun` inbounds, `clash_api`/`api` services, `route.default_mark`, and top-level `"log"` inside the skeleton JSON, and validating with `sing-box check` (`--skeleton`) before saving.
+  - At runtime, `config-helper.uc` compiles the selected node as `main-out` and dynamically injects `tproxy-in` or `tun-in` (`singgate0`, `auto_route: false`, `auto_redirect: false`), `log` (`level`, `timestamp: true`, `output`), `route.default_mark`, custom domain rules, and the `api` service into `/var/run/singgate/singgate.json`.
 
 - **Dedicated nftables Transparent Proxy & One-Click TProxy / TUN Switching**
   - Switch between **TProxy** (default, TCP + UDP on configurable port `7894`) and **TUN** (`singgate0`, configurable MTU `9000`) directly in **Proxy settings**.
@@ -77,14 +77,14 @@ make package/singgate/luci-app-singgate/compile V=s
 ## Quick Start
 
 1. **(Optional) Review DNS & Routing Skeleton**: Open **Services -> SingGate -> Configuration editor** to inspect or customize the DNS/routing/`rule_set` skeleton (or click **Load default config** -> **Check** -> **Save**). On fresh installs, `/usr/share/singgate/config.default.json` is used automatically until you save a custom `/etc/singgate/config.json`.
-2. **Add a Proxy Node**: Go to **Services -> SingGate -> Nodes**, click **Add** (or **Import share links** to paste node URIs locally), configure your server details, and click **Save & Apply**.
+2. **Add a Proxy Node**: Go to **Services -> SingGate -> Node management**, click **Add** (or **Import share links** to paste node URIs locally), configure your server details, and click **Save & Apply**.
 3. **Select Active Node & Inbound Mode**: Go to **Services -> SingGate -> Proxy settings**, choose your node under **Active node** (selecting a node enables SingGate; `Disabled` stops it), pick **Inbound mode** (`TProxy` on port `7894` or `TUN` with MTU `9000`), and click **Save & Apply**.
 4. **Verify & Troubleshoot**: Go to **Services -> SingGate -> Status & logs** to run Baidu/Google connectivity checks, adjust **Log level** (`error` / `warn` / `info` / `debug`), and monitor **SingGate log** and **sing-box log**.
 
 > [!IMPORTANT]
-> **Upgrading from 0.3.2**:
+> **Upgrading from 0.3.2 / earlier 0.3.3**:
 > - `singgate.config.enabled` has been replaced by `singgate.config.active_node` (the `99-singgate-uci` script automatically removes `enabled` and initializes `active_node`, `inbound_mode`, `tproxy_port`, `tun_mtu`, and `log_level`).
-> - Proxy nodes and `tproxy`/`tun` inbounds are no longer defined inside `/etc/singgate/config.json`. If you upgraded with a custom `0.3.2` `config.json`, recreate your proxy node under **Nodes**, then remove proxy outbounds/endpoints and `tproxy`/`tun` inbounds from **Configuration editor** (or click **Load default config** and **Save**), and select the node in **Proxy settings**.
+> - Proxy nodes, `tproxy`/`tun` inbounds, `clash_api`/`api` services, `route.default_mark`, and top-level `"log"` are no longer defined inside `/etc/singgate/config.json`. If you upgraded with a previously saved `config.json`, recreate your proxy node under **Node management**, then remove those UI-managed sections from **Configuration editor** (or click **Load default config** and **Save**), and select the node in **Proxy settings**.
 
 ---
 

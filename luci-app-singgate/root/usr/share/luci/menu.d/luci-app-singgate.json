@@ -11,7 +11,7 @@
     "action": { "type": "view", "path": "singgate/setting" }
   },
   "admin/services/singgate/node": {
-    "title": "Nodes",
+    "title": "Node management",
     "order": 15,
     "action": { "type": "view", "path": "singgate/node" }
   },

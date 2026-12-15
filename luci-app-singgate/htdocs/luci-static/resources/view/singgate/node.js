@@ -421,7 +421,7 @@ return view.extend({
 			E('div', {}, [ importBtn ])
 		]);
 
-		const s = m.section(form.GridSection, 'node', _('Nodes'));
+		const s = m.section(form.GridSection, 'node', _('Node management'));
 		s.anonymous = true;
 		s.addremove = true;
 		s.sortable = true;

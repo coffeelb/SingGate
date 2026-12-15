@@ -281,9 +281,38 @@ function rejectSkeletonNodes(cfg) {
 				continue;
 			const t = type(ob.type) == 'string' ? lc(ob.type) : '';
 			if (ob.tag == 'main-out' || index(allowedOutbounds, t) < 0)
-				fail('Proxy nodes are managed on the Nodes page. Remove proxy outbounds from the JSON configuration.');
+				fail('Proxy nodes are managed on the Node management page. Remove proxy outbounds from the JSON configuration.');
 		}
 	}
+
+	if (exists(cfg, 'log'))
+		fail('Log settings are managed on the Status & logs page. Remove "log" from the JSON configuration.');
+
+	if (type(cfg.inbounds) == 'array') {
+		for (let ib in cfg.inbounds) {
+			if (type(ib) != 'object')
+				continue;
+			const t = type(ib.type) == 'string' ? lc(ib.type) : '';
+			if (t == 'tproxy' || t == 'tun')
+				fail('Inbound mode, port, and MTU are managed on the Proxy settings page. Remove tproxy/tun inbounds from the JSON configuration.');
+		}
+	}
+
+	if (type(cfg.experimental) == 'object' && exists(cfg.experimental, 'clash_api'))
+		fail('Dashboard settings are managed on the Proxy settings page. Remove clash_api and api services from the JSON configuration.');
+
+	if (type(cfg.services) == 'array') {
+		for (let svc in cfg.services) {
+			if (type(svc) != 'object')
+				continue;
+			const t = type(svc.type) == 'string' ? lc(svc.type) : '';
+			if (t == 'api')
+				fail('Dashboard settings are managed on the Proxy settings page. Remove clash_api and api services from the JSON configuration.');
+		}
+	}
+
+	if (type(cfg.route) == 'object' && exists(cfg.route, 'default_mark'))
+		fail('route.default_mark is managed automatically by SingGate. Remove it from the JSON configuration.');
 
 	if (type(cfg.endpoints) == 'array') {
 		for (let ep in cfg.endpoints) {
@@ -291,7 +320,7 @@ function rejectSkeletonNodes(cfg) {
 				continue;
 			const t = type(ep.type) == 'string' ? lc(ep.type) : '';
 			if (ep.tag == 'main-out' || !match(t, /-server$/))
-				fail('Proxy nodes are managed on the Nodes page. Remove proxy endpoints from the JSON configuration.');
+				fail('Proxy nodes are managed on the Node management page. Remove proxy endpoints from the JSON configuration.');
 		}
 	}
 }
@@ -805,7 +834,7 @@ function cmdPrepare(src, dst, opts) {
 	let dnsInPort = 0;
 	if (type(cfg.inbounds) == 'array') {
 		for (let ib in cfg.inbounds) {
-			if (type(ib) != 'object' || ib.type == 'tproxy' || ib.type == 'tun')
+			if (type(ib) != 'object')
 				continue;
 			if (ib.tag == 'dns-in' && type(ib.listen_port) == 'int' && ib.listen_port >= 1 && ib.listen_port <= 65535)
 				dnsInPort = ib.listen_port;
@@ -859,28 +888,16 @@ function cmdPrepare(src, dst, opts) {
 	let logLevel = lc(trim('' + cfgOpt('log_level', 'error')));
 	if (index([ 'error', 'warn', 'info', 'debug' ], logLevel) < 0)
 		logLevel = 'error';
-	if (type(cfg.log) != 'object')
-		cfg.log = {};
-	cfg.log.level = logLevel;
+	cfg.log = {
+		level: logLevel,
+		timestamp: true
+	};
 	if (coreLogFile)
 		cfg.log.output = coreLogFile;
-	else
-		delete cfg.log.output;
 
 	if (type(cfg.route) != 'object')
 		cfg.route = {};
 	cfg.route.default_mark = coreMark;
-
-	if (type(cfg.experimental) == 'object')
-		delete cfg.experimental.clash_api;
-
-	if (type(cfg.services) == 'array') {
-		const kept = filter(cfg.services, svc => type(svc) != 'object' || svc.type != 'api');
-		if (length(kept))
-			cfg.services = kept;
-		else
-			delete cfg.services;
-	}
 
 	if (panelEnabled) {
 		if (type(cfg.services) != 'array')
