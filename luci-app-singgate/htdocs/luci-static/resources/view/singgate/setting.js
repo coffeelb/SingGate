@@ -167,7 +167,13 @@ return view.extend({
 		const barVerEl = E('div', { 'class': 'v' }, verRes?.ok ? shortVersion(verRes.version) : _('Unknown'));
 		let cnStateText = '—';
 		let cnStateEl = null;
+		let cnUpdateBtn = null;
 		let cnUpdating = false;
+		const setCnState = text => {
+			cnStateText = text;
+			if (cnStateEl)
+				dom.content(cnStateEl, text);
+		};
 
 		const statusItem = (label, valEl) => E('div', {}, [
 			E('div', { 'class': 'k' }, label),
@@ -182,9 +188,7 @@ return view.extend({
 				]);
 				dom.content(barPanelEl, '—');
 				dom.content(barCnEl, '—');
-				cnStateText = '—';
-				if (cnStateEl)
-					dom.content(cnStateEl, cnStateText);
+				setCnState('—');
 				return;
 			}
 			const cls = st.running ? 'success' : 'danger';
@@ -201,9 +205,7 @@ return view.extend({
 				? '%s · %s'.format(_('Bundled'), st.cn_bundled_date)
 				: _('Bundled snapshot');
 			dom.content(barCnEl, cnTime ? '%s · %s'.format(_('Cached'), cnTime.slice(5)) : bundledLabel);
-			cnStateText = cnTime ? '%s · %s'.format(_('Cached'), cnTime) : bundledLabel;
-			if (cnStateEl)
-				dom.content(cnStateEl, cnStateText);
+			setCnState(cnTime ? '%s · %s'.format(_('Cached'), cnTime) : bundledLabel);
 		};
 
 		const syncStatus = () => L.resolveDefault(getStatus(), null).then(st => renderStatus(st?.ok ? st : null));
@@ -211,13 +213,12 @@ return view.extend({
 		renderStatus(statusRes?.ok ? statusRes : null);
 
 		const createUpdateCnWidget = () => {
-			const btn = E('button', {
+			cnUpdateBtn = E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-action',
 				'disabled': cnUpdating ? '' : null,
 				'click': ui.createHandlerFn(this, async () => {
 					cnUpdating = true;
-					btn.disabled = true;
 					try {
 						const res = await updateCn();
 						if (!res?.ok)
@@ -234,12 +235,13 @@ return view.extend({
 					}
 					finally {
 						cnUpdating = false;
-						btn.disabled = false;
+						if (cnUpdateBtn)
+							cnUpdateBtn.disabled = false;
 					}
 				})
 			}, _('Update list'));
 			cnStateEl = E('span', {}, cnStateText);
-			return E('div', { 'style': 'display:flex; align-items:center; gap:.75em; flex-wrap:wrap' }, [ btn, cnStateEl ]);
+			return E('div', { 'style': 'display:flex; align-items:center; gap:.75em; flex-wrap:wrap' }, [ cnUpdateBtn, cnStateEl ]);
 		};
 
 		const m = new form.Map('singgate', 'SingGate', 'minimal LuCI app for sing-box');
@@ -391,10 +393,12 @@ return view.extend({
 		o.optional = true;
 		o.placeholder = _('-- add MAC or IP --');
 
+		const domainsLoaded = !!domainsRes?.ok;
 		const domainFiles = {
-			direct: domainsRes?.ok ? domainsRes.direct : '',
-			proxy: domainsRes?.ok ? domainsRes.proxy : ''
+			direct: domainsLoaded ? domainsRes.direct : '',
+			proxy: domainsLoaded ? domainsRes.proxy : ''
 		};
+		const domainLoadErr = domainsLoaded ? '' : rpcError(domainsRes, _('Unable to load domain rules.'));
 		const normDomainText = s => {
 			s = String(s || '').replace(/\r\n/g, '\n');
 			return (s && !s.endsWith('\n')) ? s + '\n' : s;
@@ -404,7 +408,7 @@ return view.extend({
 		let domainsSaved = false;
 
 		const validateDomains = (otherId, otherLabel) => function(section_id, value) {
-			if (!section_id)
+			if (!section_id || !domainsLoaded)
 				return true;
 			const parsed = parseDomainList(value);
 			if (parsed.error)
@@ -420,14 +424,18 @@ return view.extend({
 		};
 
 		const addDomainOption = (name, title, desc, otherId, otherLabel, key) => {
-			const opt = s.taboption('domains', form.TextValue, name, title, desc);
+			const fullDesc = domainLoadErr ? '%s %s'.format(desc, domainLoadErr) : desc;
+			const opt = s.taboption('domains', form.TextValue, name, title, fullDesc);
 			opt.rows = 10;
 			opt.monospace = true;
 			opt.optional = true;
 			opt.rmempty = false;
+			opt.readonly = !domainsLoaded;
 			opt.cfgvalue = () => domainFiles[key];
 			opt.validate = validateDomains(otherId, otherLabel);
 			opt.write = (section_id, value) => {
+				if (!domainsLoaded)
+					return;
 				const val = value || '';
 				if (key === 'direct') nextDirect = val;
 				else nextProxy = val;
@@ -481,6 +489,8 @@ return view.extend({
 						throw new Error(rpcError(chk, _('Configuration validation failed.')));
 				}
 
+				if (!domainsLoaded)
+					return;
 				const dNorm = normDomainText(nextDirect);
 				const pNorm = normDomainText(nextProxy);
 				if (dNorm === normDomainText(domainFiles.direct) && pNorm === normDomainText(domainFiles.proxy))

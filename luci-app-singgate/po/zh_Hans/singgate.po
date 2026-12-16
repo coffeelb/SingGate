@@ -675,4 +675,7 @@ msgstr "route.default_mark 由 SingGate 自动管理，请从 JSON 配置中移�
 msgid "experimental.cache_file is managed automatically by SingGate. Remove it from the JSON configuration."
 msgstr "experimental.cache_file 由 SingGate 自动管理，请从 JSON 配置中移除。"
 
+msgid "Unable to load domain rules."
+msgstr "无法加载域名规则，当前已设为只读以防覆盖原有配置。"
+
 
