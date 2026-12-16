@@ -122,7 +122,7 @@ return view.extend({
 
 		let activeKey = 'singgate';
 		let pending = null;
-		let savedLevel = statusRes?.ok && statusRes.log_level ? statusRes.log_level : 'error';
+		let savedLevel = statusRes?.ok && statusRes.log_level ? statusRes.log_level : 'warn';
 
 		const errorEl = E('p', { 'class': 'singgate-log-error', 'role': 'status' });
 		const textareaEl = E('textarea', {

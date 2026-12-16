@@ -83,14 +83,14 @@ function status(request) {
 		const uci = cursor();
 		const activeNode = uci.get('singgate', 'config', 'active_node') ?? 'disabled';
 		const enabled = activeNode != '' && activeNode != 'disabled';
-		const logLevel = uci.get('singgate', 'config', 'log_level') ?? 'error';
+		const logLevel = uci.get('singgate', 'config', 'log_level') ?? 'warn';
 		request.reply({
 			ok: true,
 			running: !!instance?.running,
 			pid: instance?.running ? instance.pid : null,
 			enabled,
 			active_node: activeNode,
-			log_level: index([ 'error', 'warn', 'info', 'debug' ], logLevel) >= 0 ? logLevel : 'error',
+			log_level: index([ 'error', 'warn', 'info', 'debug' ], logLevel) >= 0 ? logLevel : 'warn',
 			panel_enabled: uci.get('singgate', 'config', 'panel_enabled') == '1',
 			installed: fs.access(core, 'x'),
 			configured: enabled && uci.get('singgate', activeNode) == 'node',
