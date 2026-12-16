@@ -883,7 +883,7 @@ function cmdPrepare(src, dst, opts) {
 	const panelPort = (rawPort >= 1 && rawPort <= 65535) ? rawPort : 9091;
 	const panelSecret = getenv('PANEL_SECRET') ?? cfgOpt('panel_secret', '');
 
-	let logLevel = lc(trim('' + cfgOpt('log_level', 'warn')));
+	let logLevel = lc(trim('' + cfgOpt('log_level', '')));
 	if (index([ 'error', 'warn', 'info', 'debug' ], logLevel) < 0)
 		logLevel = 'warn';
 	cfg.log = {

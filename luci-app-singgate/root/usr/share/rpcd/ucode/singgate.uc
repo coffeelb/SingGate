@@ -83,7 +83,7 @@ function status(request) {
 		const uci = cursor();
 		const activeNode = uci.get('singgate', 'config', 'active_node') ?? 'disabled';
 		const enabled = activeNode != '' && activeNode != 'disabled';
-		const logLevel = uci.get('singgate', 'config', 'log_level') ?? 'warn';
+		const logLevel = uci.get('singgate', 'config', 'log_level');
 		request.reply({
 			ok: true,
 			running: !!instance?.running,

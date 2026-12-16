@@ -475,7 +475,6 @@ return view.extend({
 					if (!nodeSec || nodeSec['.type'] !== 'node')
 						throw new Error(_('Selected active node does not exist.'));
 					const payload = JSON.stringify({
-						active_node: activeNode,
 						inbound_mode: uci.get('singgate', 'config', 'inbound_mode') || 'tproxy',
 						ipv6_support: uci.get('singgate', 'config', 'ipv6_support') ?? '1',
 						panel_enabled: uci.get('singgate', 'config', 'panel_enabled') || '0',

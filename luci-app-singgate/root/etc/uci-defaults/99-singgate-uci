@@ -3,9 +3,6 @@
 if [ "$(uci -q get singgate.config)" != "singgate" ]; then
 	uci -q batch <<-EOF >/dev/null
 		set singgate.config=singgate
-		set singgate.config.active_node='disabled'
-		set singgate.config.inbound_mode='tproxy'
-		set singgate.config.log_level='warn'
 		set singgate.config.ports='53, 80, 443, 853, 3478, 3479, 5222, 5349, 8443, 19302, 19305'
 		set singgate.config.panel_enabled='0'
 		set singgate.config.panel_port='9091'
