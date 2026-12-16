@@ -21,14 +21,12 @@ const NODE_CSS = `
 .singgate-node-meta { font-size: 12px; color: #6b7280; }
 .singgate-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .singgate-pill.active { color: #15803d; background: rgba(22, 163, 74, .14); }
-.singgate-pill.proto { color: #1d4ed8; background: rgba(37, 99, 235, .12); text-transform: uppercase; }
 .singgate-pill.muted { color: #6b7280; background: rgba(107, 114, 128, .12); }
 .singgate-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .singgate-dot.success { background: #16a34a; }
 .singgate-dot.muted { background: #9ca3af; }
 html[data-darkmode="true"] .singgate-node-meta { color: #9ca3af; }
 html[data-darkmode="true"] .singgate-pill.active { color: #4ade80; background: rgba(74, 222, 128, .18); }
-html[data-darkmode="true"] .singgate-pill.proto { color: #93c5fd; background: rgba(59, 130, 246, .2); }
 html[data-darkmode="true"] .singgate-pill.muted { color: #9ca3af; background: rgba(156, 163, 175, .16); }
 `;
 
@@ -484,7 +482,7 @@ return view.extend({
 		});
 		o.textvalue = (section_id) => {
 			const t = (uci.get('singgate', section_id, 'type') || '').toLowerCase();
-			return E('span', { 'class': 'singgate-pill proto' }, PROTO_LABELS[t] || t || '—');
+			return PROTO_LABELS[t] || t || '—';
 		};
 
 		addOpt(form.DummyValue, '_endpoint', _('Server & port'), null, { modalonly: false })
