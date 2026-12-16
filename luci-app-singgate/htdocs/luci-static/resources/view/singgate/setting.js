@@ -478,7 +478,6 @@ return view.extend({
 						active_node: activeNode,
 						inbound_mode: uci.get('singgate', 'config', 'inbound_mode') || 'tproxy',
 						ipv6_support: uci.get('singgate', 'config', 'ipv6_support') ?? '1',
-						log_level: uci.get('singgate', 'config', 'log_level') || 'warn',
 						panel_enabled: uci.get('singgate', 'config', 'panel_enabled') || '0',
 						panel_port: uci.get('singgate', 'config', 'panel_port') || '9091',
 						panel_secret: uci.get('singgate', 'config', 'panel_secret') || '',
