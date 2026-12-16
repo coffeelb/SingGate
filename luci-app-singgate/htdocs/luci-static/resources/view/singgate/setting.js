@@ -165,7 +165,9 @@ return view.extend({
 		const barPanelEl = E('div', { 'class': 'v' }, '—');
 		const barCnEl = E('div', { 'class': 'v' }, '—');
 		const barVerEl = E('div', { 'class': 'v' }, verRes?.ok ? shortVersion(verRes.version) : _('Unknown'));
-		const cnStateEl = E('span', {}, '—');
+		let cnStateText = '—';
+		let cnStateEl = null;
+		let cnUpdating = false;
 
 		const statusItem = (label, valEl) => E('div', {}, [
 			E('div', { 'class': 'k' }, label),
@@ -180,7 +182,9 @@ return view.extend({
 				]);
 				dom.content(barPanelEl, '—');
 				dom.content(barCnEl, '—');
-				dom.content(cnStateEl, '—');
+				cnStateText = '—';
+				if (cnStateEl)
+					dom.content(cnStateEl, cnStateText);
 				return;
 			}
 			const cls = st.running ? 'success' : 'danger';
@@ -197,37 +201,46 @@ return view.extend({
 				? '%s · %s'.format(_('Bundled'), st.cn_bundled_date)
 				: _('Bundled snapshot');
 			dom.content(barCnEl, cnTime ? '%s · %s'.format(_('Cached'), cnTime.slice(5)) : bundledLabel);
-			dom.content(cnStateEl, cnTime ? '%s · %s'.format(_('Cached'), cnTime) : bundledLabel);
+			cnStateText = cnTime ? '%s · %s'.format(_('Cached'), cnTime) : bundledLabel;
+			if (cnStateEl)
+				dom.content(cnStateEl, cnStateText);
 		};
 
 		const syncStatus = () => L.resolveDefault(getStatus(), null).then(st => renderStatus(st?.ok ? st : null));
 
 		renderStatus(statusRes?.ok ? statusRes : null);
 
-		const updateCnBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(this, async () => {
-				updateCnBtn.disabled = true;
-				try {
-					const res = await updateCn();
-					if (!res?.ok)
-						throw new Error(rpcError(res, _('Unable to update mainland China IP list.')));
-					await syncStatus();
-					ui.addNotification(null, E('p', res.unchanged
-						? _('Mainland China IP list is already up to date.')
-						: _('Mainland China IP list updated. Restart SingGate to apply.')), 'info')
-						.scrollIntoView({ block: 'nearest' });
-				}
-				catch (e) {
-					ui.addNotification(null, E('p', e.message), 'danger')
-						.scrollIntoView({ block: 'nearest' });
-				}
-				finally {
-					updateCnBtn.disabled = false;
-				}
-			})
-		}, _('Update list'));
+		const createUpdateCnWidget = () => {
+			const btn = E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-action',
+				'disabled': cnUpdating ? '' : null,
+				'click': ui.createHandlerFn(this, async () => {
+					cnUpdating = true;
+					btn.disabled = true;
+					try {
+						const res = await updateCn();
+						if (!res?.ok)
+							throw new Error(rpcError(res, _('Unable to update mainland China IP list.')));
+						await syncStatus();
+						ui.addNotification(null, E('p', res.unchanged
+							? _('Mainland China IP list is already up to date.')
+							: _('Mainland China IP list updated. Restart SingGate to apply.')), 'info')
+							.scrollIntoView({ block: 'nearest' });
+					}
+					catch (e) {
+						ui.addNotification(null, E('p', e.message), 'danger')
+							.scrollIntoView({ block: 'nearest' });
+					}
+					finally {
+						cnUpdating = false;
+						btn.disabled = false;
+					}
+				})
+			}, _('Update list'));
+			cnStateEl = E('span', {}, cnStateText);
+			return E('div', { 'style': 'display:flex; align-items:center; gap:.75em; flex-wrap:wrap' }, [ btn, cnStateEl ]);
+		};
 
 		const m = new form.Map('singgate', 'SingGate', 'minimal LuCI app for sing-box');
 		const statusSection = E('div', { 'class': 'cbi-section' }, [
@@ -326,7 +339,7 @@ return view.extend({
 
 		o = s.taboption('general', form.DummyValue, '_update_cn', _('Mainland China IP'),
 			_('Updates are saved to cache and take effect the next time SingGate starts.'));
-		o.cfgvalue = () => E('div', { 'style': 'display:flex; align-items:center; gap:.75em; flex-wrap:wrap' }, [ updateCnBtn, cnStateEl ]);
+		o.cfgvalue = createUpdateCnWidget;
 
 		o = s.taboption('access', form.MultiValue, 'listen_interfaces', _('Listen interfaces'),
 			_('Select LAN/VLAN interfaces to proxy.'));
