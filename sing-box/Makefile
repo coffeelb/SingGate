@@ -89,7 +89,6 @@ define Package/sing-box/config
 
 		config SINGBOX_WITH_GVISOR
 			bool "Build with gVisor support"
-			default y
 
 		config SINGBOX_WITH_IKEV2
 			bool "Build with IKEv2 client and server support"
@@ -148,10 +147,7 @@ PKG_CONFIG_DEPENDS:= \
 	CONFIG_SINGBOX_WITH_WIREGUARD
 
 ifeq ($(BUILD_VARIANT),tiny)
-ifeq ($(CONFIG_SMALL_FLASH),)
-GO_PKG_TAGS:=with_gvisor
-endif
-GO_PKG_TAGS:=$(subst $(space),$(comma),$(strip $(GO_PKG_TAGS) with_quic with_utls with_clash_api badlinkname tfogo_checklinkname0))
+GO_PKG_TAGS:=with_quic,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0
 else
 GO_PKG_TAGS:=$(subst $(space),$(comma),$(strip \
 	$(if $(CONFIG_SINGBOX_WITH_ACME),with_acme) \
