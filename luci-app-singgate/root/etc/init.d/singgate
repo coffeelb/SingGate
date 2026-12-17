@@ -263,7 +263,7 @@ start_service() {
 	procd_set_param command /bin/sh -c '
 		while sleep 180; do
 			for f in "$1" "$2"; do
-				[ -f "$f" ] || continue
+				[ -f "$f" ] && [ -s "$f" ] || continue
 				kb="$(du -k "$f" 2>/dev/null)"
 				kb="${kb%%[!0-9]*}"
 				[ "${kb:-0}" -ge 50 ] && : > "$f"
