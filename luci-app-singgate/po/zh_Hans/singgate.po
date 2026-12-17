@@ -705,4 +705,8 @@ msgstr "跳跃间隔"
 msgid "TCP Fast Open"
 msgstr "TCP Fast Open"
 
+msgid "Invalid port hopping range: %s (expected 1-65535 or start:end)."
+msgstr "无效的端口跳跃范围：%s（应为 1-65535 或 起始:结束）。"
 
+msgid "Invalid duration format (e.g. 30s, 1m30s)."
+msgstr "无效的时长格式（例如 30s、1m30s）。"

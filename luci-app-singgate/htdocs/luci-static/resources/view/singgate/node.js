@@ -554,13 +554,35 @@ return view.extend({
 			values: [[ '', _('Default') ], [ 'conservative', _('Conservative') ], [ 'standard', _('Standard') ], [ 'aggressive', _('Aggressive') ]],
 			depends: [[ 'type', 'hysteria2' ]]
 		});
-		addOpt(form.Value, 'server_ports', _('Port hopping'),
+		o = addOpt(form.Value, 'server_ports', _('Port hopping'),
 			_('Optional UDP port range(s) for port hopping, e.g. 20000:50000 (comma-separated).'), {
 			modalonly: true, placeholder: '20000:50000', optional: true, depends: [[ 'type', 'hysteria2' ]]
 		});
-		addOpt(form.Value, 'hop_interval', _('Hop interval'), null, {
-			modalonly: true, placeholder: '30s', optional: true, depends: [[ 'type', 'hysteria2' ]]
+		o.validate = (section_id, value) => {
+			const text = (value || '').trim();
+			if (!text) return true;
+			const tokens = text.split(/[\s,]+/).filter(Boolean);
+			if (!tokens.length)
+				return _('Invalid port hopping range: %s (expected 1-65535 or start:end).').format(text);
+			for (const tok of tokens) {
+				const m = tok.match(/^([0-9]+)(?:[:\-]([0-9]+))?$/);
+				const a = m ? Number(m[1]) : 0, b = m ? (m[2] != null ? Number(m[2]) : a) : 0;
+				if (!m || a < 1 || b < 1 || a > 65535 || b > 65535 || a > b)
+					return _('Invalid port hopping range: %s (expected 1-65535 or start:end).').format(tok);
+			}
+			return true;
+		};
+		o = addOpt(form.Value, 'hop_interval', _('Hop interval'), null, {
+			modalonly: true, placeholder: '30s', optional: true,
+			depends: [{ 'type': 'hysteria2', 'server_ports': /\S/ }]
 		});
+		o.validate = (section_id, value) => {
+			const text = (value || '').trim();
+			if (!text) return true;
+			return /^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$/.test(text) && /[1-9]/.test(text)
+				? true
+				: _('Invalid duration format (e.g. 30s, 1m30s).');
+		};
 		addOpt(form.ListValue, 'obfs_type', _('Obfuscation'), null, {
 			modalonly: true, default: '', values: [[ '', _('None') ], [ 'salamander', 'Salamander' ]],
 			depends: [[ 'type', 'hysteria2' ]]
