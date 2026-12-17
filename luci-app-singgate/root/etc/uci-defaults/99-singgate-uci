@@ -25,5 +25,6 @@ uci -q delete singgate.config.tun_mtu 2>/dev/null
 uci -q delete singgate.config.enabled 2>/dev/null
 uci -q commit singgate
 /etc/init.d/singgate enable 2>/dev/null
+[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 
 exit 0
