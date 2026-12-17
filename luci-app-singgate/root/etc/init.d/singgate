@@ -142,6 +142,8 @@ start_service() {
 	config_get active_node config active_node "disabled"
 	[ -n "$active_node" ] && [ "$active_node" != "disabled" ] || {
 		restore_dnsmasq "$(dnsmasq_conf)"
+		clear_log
+		clear_core_log
 		return 0
 	}
 
@@ -150,8 +152,6 @@ start_service() {
 		restore_dnsmasq "$(dnsmasq_conf)"
 		return 1
 	}
-	: > "$LOG_FILE"
-	: > "$CORE_LOG_FILE"
 
 	src_config="$CONFIG"
 	[ -s "$src_config" ] || src_config=/usr/share/singgate/config.default.json
