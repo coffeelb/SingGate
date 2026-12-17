@@ -1210,6 +1210,10 @@ function cmdFirewall(src, dst) {
 		'\t\tct direction reply return',
 		'\t\tct mark & ' + ctDirectMark + ' != 0 return'
 	);
+	if (ipv6Reject)
+		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 ' + ipv6Reject);
+	if (quicReject)
+		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 udp dport { 80, 443 } reject');
 	if (info.proxyMode == 'tproxy')
 		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 goto tproxy_do');
 	else
@@ -1241,7 +1245,13 @@ function cmdFirewall(src, dst) {
 		'\t\tmeta mark & ' + coreMark + ' != 0 return',
 		'\t\tmeta l4proto != { tcp, udp } return',
 		'\t\tct direction reply return',
-		'\t\tct mark & ' + ctDirectMark + ' != 0 return',
+		'\t\tct mark & ' + ctDirectMark + ' != 0 return'
+	);
+	if (ipv6Reject)
+		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 ' + ipv6Reject);
+	if (quicReject)
+		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 udp dport { 80, 443 } reject');
+	push(lines,
 		'\t\tct mark & ' + ctProxyMark + ' != 0 meta mark set meta mark | ' + tunMark + ' return',
 		'\t\tudp dport { 67, 123, 547 } ' + ctDirectSet + ' return',
 		'\t\tth dport @ports goto ' + outChain,
