@@ -68,17 +68,10 @@ html[data-darkmode="true"] .singgate-conn-status.muted { color: #9ca3af; backgro
 .singgate-log-toolbar {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
+	justify-content: flex-end;
 	flex-wrap: wrap;
 	gap: 8px;
 	margin-bottom: 10px;
-}
-.singgate-log-tabs,
-.singgate-log-actions {
-	display: inline-flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 8px;
 }
 .singgate-log-level-label {
 	font-size: 12px;
@@ -115,74 +108,83 @@ return view.extend({
 	},
 
 	render(statusRes) {
-		const logSources = {
-			singgate: { label: _('SingGate log'), file: SINGGATE_LOG_FILE, clearAction: 'clear_log' },
-			singbox: { label: _('sing-box log'), file: CORE_LOG_FILE, clearAction: 'clear_core_log' }
-		};
-
-		let activeKey = 'singgate';
-		let pending = null;
 		let savedLevel = statusRes?.ok && statusRes.log_level ? statusRes.log_level : 'warn';
 
-		const errorEl = E('p', { 'class': 'singgate-log-error', 'role': 'status' });
-		const textareaEl = E('textarea', {
-			'class': 'cbi-input-textarea',
-			'readonly': 'readonly',
-			'wrap': 'off',
-			'rows': 22,
-			'style': 'width:100%; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.45'
-		});
-
-		const renderText = (text, forceBottom) => {
-			const nextText = text || _('No log entries yet.');
-			if (!forceBottom && textareaEl.value === nextText)
-				return;
-
-			const atBottom = forceBottom || (textareaEl.scrollHeight - textareaEl.scrollTop - textareaEl.clientHeight < 20);
-			textareaEl.value = nextText;
-			if (atBottom)
-				textareaEl.scrollTop = textareaEl.scrollHeight;
-		};
-
-		const syncActiveLog = (forceBottom = false) => {
-			if (pending && !forceBottom)
-				return pending;
-
-			const request = readLogFile(logSources[activeKey].file).then(text => {
-				if (pending === request) {
-					dom.content(errorEl, '');
-					renderText(text, forceBottom);
-				}
-			}).catch(error => {
-				if (pending === request) {
-					const message = _('Unable to read the log.');
-					textareaEl.value = '';
-					dom.content(errorEl, error.message ? message + ' ' + error.message : message);
-				}
-			}).finally(() => {
-				if (pending === request)
-					pending = null;
+		const createLogPanel = (meta, extraActions) => {
+			let pending = null;
+			const errorEl = E('p', { 'class': 'singgate-log-error', 'role': 'status' });
+			const textareaEl = E('textarea', {
+				'class': 'cbi-input-textarea',
+				'readonly': 'readonly',
+				'wrap': 'off',
+				'rows': 12,
+				'style': 'width:100%; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.45'
 			});
-			pending = request;
-			return request;
-		};
 
-		const tabBtns = Object.entries(logSources).map(([ key, meta ]) => E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button' + (key === activeKey ? ' cbi-button-action' : ''),
-			'data-log-key': key,
-			'click': () => {
-				if (activeKey === key)
+			const renderText = (text, forceBottom) => {
+				const nextText = text || _('No log entries yet.');
+				if (!forceBottom && textareaEl.value === nextText)
 					return;
-				activeKey = key;
-				pending = null;
-				dom.content(errorEl, '');
-				textareaEl.value = '';
-				for (const btn of tabBtns)
-					btn.classList.toggle('cbi-button-action', btn.dataset.logKey === activeKey);
-				syncActiveLog(true);
-			}
-		}, meta.label));
+
+				const atBottom = forceBottom || (textareaEl.scrollHeight - textareaEl.scrollTop - textareaEl.clientHeight < 20);
+				textareaEl.value = nextText;
+				if (atBottom)
+					textareaEl.scrollTop = textareaEl.scrollHeight;
+			};
+
+			const sync = (forceBottom = false) => {
+				if (pending && !forceBottom)
+					return pending;
+
+				const request = readLogFile(meta.file).then(text => {
+					if (pending === request) {
+						dom.content(errorEl, '');
+						renderText(text, forceBottom);
+					}
+				}).catch(error => {
+					if (pending === request) {
+						const message = _('Unable to read the log.');
+						textareaEl.value = '';
+						dom.content(errorEl, error.message ? message + ' ' + error.message : message);
+					}
+				}).finally(() => {
+					if (pending === request)
+						pending = null;
+				});
+				pending = request;
+				return request;
+			};
+
+			const clearBtn = E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-negative',
+				'click': ui.createHandlerFn(this, async () => {
+					try {
+						const res = await serviceAction(meta.clearAction);
+						if (!res?.ok)
+							throw new Error([ res?.message ? _(res.message) : _('Service action failed.'), res?.detail ].filter(Boolean).join('\n'));
+						await sync(true);
+					}
+					catch (e) {
+						ui.addNotification(null, E('p', e.message), 'danger');
+					}
+				})
+			}, _('Clear log'));
+
+			const actions = [ ...(extraActions || []), clearBtn ];
+
+			return {
+				sync,
+				el: E('div', { 'class': 'cbi-section' }, [
+					E('h3', meta.label),
+					E('div', { 'class': 'cbi-section-node', 'style': 'padding: 1em' }, [
+						E('div', { 'class': 'singgate-log-toolbar' }, actions),
+						errorEl,
+						textareaEl
+					])
+				])
+			};
+		};
 
 		const levelSelect = E('select', {
 			'class': 'cbi-input-select',
@@ -197,8 +199,7 @@ return view.extend({
 						throw new Error([ res?.message ? _(res.message) : _('Unable to update log level.'), res?.detail ].filter(Boolean).join('\n'));
 					savedLevel = res.level || nextLevel;
 					if (res.restarted) {
-						pending = null;
-						await syncActiveLog(true);
+						await syncLogs(true);
 						ui.addNotification(null, E('p', _('Log level updated and SingGate restarted.')), 'info');
 					} else {
 						ui.addNotification(null, E('p', _('Log level updated.')), 'info');
@@ -217,22 +218,25 @@ return view.extend({
 			'selected': lv === savedLevel ? 'selected' : null
 		}, lv)));
 
-		const clearBtn = E('button', {
-			'type': 'button',
-			'class': 'btn cbi-button cbi-button-negative',
-			'click': ui.createHandlerFn(this, async () => {
-				try {
-					const res = await serviceAction(logSources[activeKey].clearAction);
-					if (!res?.ok)
-						throw new Error([ res?.message ? _(res.message) : _('Service action failed.'), res?.detail ].filter(Boolean).join('\n'));
-					pending = null;
-					await syncActiveLog(true);
-				}
-				catch (e) {
-					ui.addNotification(null, E('p', e.message), 'danger');
-				}
-			})
-		}, _('Clear log'));
+		const singgatePanel = createLogPanel({
+			label: _('SingGate log'),
+			file: SINGGATE_LOG_FILE,
+			clearAction: 'clear_log'
+		});
+
+		const singboxPanel = createLogPanel({
+			label: _('sing-box log'),
+			file: CORE_LOG_FILE,
+			clearAction: 'clear_core_log'
+		}, [
+			E('span', { 'class': 'singgate-log-level-label' }, _('Log level')),
+			levelSelect
+		]);
+
+		const syncLogs = (forceBottom = false) => Promise.all([
+			singgatePanel.sync(forceBottom),
+			singboxPanel.sync(forceBottom)
+		]);
 
 		const connItem = (label, site) => {
 			const statusEl = E('span', { 'class': 'singgate-conn-status muted' }, _('unchecked'));
@@ -267,8 +271,8 @@ return view.extend({
 			]);
 		};
 
-		window.setTimeout(() => syncActiveLog(true), 0);
-		poll.add(() => document.hidden ? Promise.resolve() : syncActiveLog(false), POLL_INTERVAL);
+		window.setTimeout(() => syncLogs(true), 0);
+		poll.add(() => document.hidden ? Promise.resolve() : syncLogs(), POLL_INTERVAL);
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('style', [ STATUS_CSS ]),
@@ -279,23 +283,10 @@ return view.extend({
 					connItem(_('Google'), 'google')
 				])
 			]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', _('Runtime logs')),
-				E('div', { 'class': 'cbi-section-node', 'style': 'padding: 1em' }, [
-					E('div', { 'class': 'singgate-log-toolbar' }, [
-						E('div', { 'class': 'singgate-log-tabs' }, tabBtns),
-						E('div', { 'class': 'singgate-log-actions' }, [
-							E('span', { 'class': 'singgate-log-level-label' }, _('Log level')),
-							levelSelect,
-							clearBtn
-						])
-					]),
-					errorEl,
-					textareaEl,
-					E('div', { 'style': 'margin-top: 6px; text-align: right' },
-						E('small', {}, _('Refresh every %d seconds.').format(POLL_INTERVAL)))
-				])
-			])
+			singgatePanel.el,
+			singboxPanel.el,
+			E('div', { 'style': 'margin-top: 6px; text-align: right' },
+				E('small', {}, _('Refresh every %d seconds.').format(POLL_INTERVAL)))
 		]);
 	}
 });
