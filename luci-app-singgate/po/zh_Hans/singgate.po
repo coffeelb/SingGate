@@ -55,11 +55,11 @@ msgstr "请求失败。"
 msgid "The configuration exceeds the web editor size limit."
 msgstr "配置超出网页传输上限。"
 
-msgid "Specify ports to proxy, separated by commas."
-msgstr "指定代理的端口，用逗号隔开。"
+msgid "Specify ports or ranges (e.g. 1-65535) to proxy, separated by commas."
+msgstr "指定代理的端口或端口范围（如 1-65535），用逗号隔开。"
 
-msgid "Enter ports from 1 to 65535 separated by ASCII commas (,)."
-msgstr "请输入 1 到 65535 之间的端口，并用英文逗号（,）隔开。"
+msgid "Enter ports or ranges (1-65535) separated by ASCII commas (,)."
+msgstr "请输入 1 到 65535 之间的端口或端口范围（如 1-65535），并用英文逗号（,）隔开。"
 
 msgid "Mainland China IP"
 msgstr "中国大陆 IP"
@@ -677,5 +677,32 @@ msgstr "experimental.cache_file 由 SingGate 自动管理，请从 JSON 配置�
 
 msgid "Unable to load domain rules."
 msgstr "无法加载域名规则，当前已设为只读以防覆盖原有配置。"
+
+msgid "Could not validate domain rules."
+msgstr "无法校验域名规则。"
+
+msgid "BBR profile"
+msgstr "BBR 策略"
+
+msgid "Conservative"
+msgstr "保守"
+
+msgid "Standard"
+msgstr "标准"
+
+msgid "Aggressive"
+msgstr "激进"
+
+msgid "Port hopping"
+msgstr "端口跳跃"
+
+msgid "Optional UDP port range(s) for port hopping, e.g. 20000:50000 (comma-separated)."
+msgstr "可选 UDP 端口跳跃范围，例如 20000:50000（多个范围用逗号分隔）。"
+
+msgid "Hop interval"
+msgstr "跳跃间隔"
+
+msgid "TCP Fast Open"
+msgstr "TCP Fast Open"
 
 

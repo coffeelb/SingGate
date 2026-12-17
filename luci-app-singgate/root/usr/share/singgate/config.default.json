@@ -80,7 +80,8 @@
         "action": "hijack-dns"
       },
       {
-        "action": "sniff"
+        "action": "sniff",
+        "timeout": "100ms"
       },
       {
         "protocol": "dns",

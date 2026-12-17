@@ -120,7 +120,7 @@ function applyTransport(node, qVal) {
 function applyTls(node, qVal, defFp) {
 	const sni = qVal([ 'sni', 'peer', 'serverName' ]);
 	if (sni) node.tls_sni = sni;
-	if ([ '1', 'true', 'yes' ].includes(qVal([ 'allowInsecure', 'allow_insecure', 'insecure' ])))
+	if ([ '1', 'true', 'yes' ].includes(qVal([ 'allowInsecure', 'allow_insecure', 'insecure' ]).toLowerCase()))
 		node.tls_insecure = '1';
 	const alpn = qVal([ 'alpn' ]);
 	if (alpn) node.tls_alpn = alpn;
@@ -131,6 +131,13 @@ function applyTls(node, qVal, defFp) {
 	} else if (defFp) {
 		node.utls_fingerprint = defFp;
 	}
+}
+
+function parseMbps(raw) {
+	const m = String(raw || '').trim().match(/^(\d+(?:\.\d+)?)/);
+	if (!m) return '';
+	const n = Math.round(parseFloat(m[1]));
+	return n > 0 ? String(n) : '';
 }
 
 function parseShareUri(rawLine) {
@@ -149,7 +156,7 @@ function parseShareUri(rawLine) {
 	if (qIdx >= 0) rest = rest.slice(0, qIdx);
 
 	if (scheme === 'ss') {
-		const atIdx = rest.indexOf('@');
+		const atIdx = rest.lastIndexOf('@');
 		let userinfo, hpPart;
 		if (atIdx >= 0) {
 			userinfo = rest.slice(0, atIdx);
@@ -186,7 +193,7 @@ function parseShareUri(rawLine) {
 		throw new Error(_('Invalid server address or port.'));
 
 	const qVal = (keys) => keys.map(k => query[k]).find(v => v != null && v !== '') || '';
-	const isTruthy = (v) => [ '1', 'true', 'yes' ].includes(v);
+	const isTruthy = (v) => [ '1', 'true', 'yes' ].includes(String(v || '').toLowerCase());
 	const makeNode = (type, extra) => Object.assign({
 		type,
 		label: fragment || `${hp.host}:${hp.port}`,
@@ -203,8 +210,10 @@ function parseShareUri(rawLine) {
 			node.obfs_type = 'salamander';
 			node.obfs_password = qVal([ 'obfs-password' ]);
 		}
-		const up = qVal([ 'upmbps', 'up' ]).replace(/\D+/g, '');
-		const down = qVal([ 'downmbps', 'down' ]).replace(/\D+/g, '');
+		const mport = qVal([ 'mport' ]);
+		if (mport) node.server_ports = mport.replace(/-/g, ':');
+		const up = parseMbps(qVal([ 'upmbps', 'up' ]));
+		const down = parseMbps(qVal([ 'downmbps', 'down' ]));
 		if (up) node.up_mbps = up;
 		if (down) node.down_mbps = down;
 		return node;
@@ -540,6 +549,18 @@ return view.extend({
 		addOpt(form.Value, 'down_mbps', _('Download bandwidth (Mbps)'), null, {
 			modalonly: true, datatype: 'uinteger', placeholder: '80', optional: true, depends: [[ 'type', 'hysteria2' ]]
 		});
+		addOpt(form.ListValue, 'bbr_profile', _('BBR profile'), null, {
+			modalonly: true, default: '',
+			values: [[ '', _('Default') ], [ 'conservative', _('Conservative') ], [ 'standard', _('Standard') ], [ 'aggressive', _('Aggressive') ]],
+			depends: [[ 'type', 'hysteria2' ]]
+		});
+		addOpt(form.Value, 'server_ports', _('Port hopping'),
+			_('Optional UDP port range(s) for port hopping, e.g. 20000:50000 (comma-separated).'), {
+			modalonly: true, placeholder: '20000:50000', optional: true, depends: [[ 'type', 'hysteria2' ]]
+		});
+		addOpt(form.Value, 'hop_interval', _('Hop interval'), null, {
+			modalonly: true, placeholder: '30s', optional: true, depends: [[ 'type', 'hysteria2' ]]
+		});
 		addOpt(form.ListValue, 'obfs_type', _('Obfuscation'), null, {
 			modalonly: true, default: '', values: [[ '', _('None') ], [ 'salamander', 'Salamander' ]],
 			depends: [[ 'type', 'hysteria2' ]]
@@ -653,6 +674,10 @@ return view.extend({
 		});
 		addOpt(form.Value, 'reality_short_id', _('Reality Short ID'), null, {
 			modalonly: true, optional: true, depends: [{ 'type': 'vless', 'security': 'reality' }]
+		});
+		addOpt(form.Flag, 'tcp_fast_open', _('TCP Fast Open'), null, {
+			modalonly: true, default: '0',
+			depends: [[ 'type', /^(vless|trojan|shadowsocks|anytls|socks|http)$/ ]]
 		});
 
 		o = s.option(form.TextValue, 'raw_json', _('Raw Outbound / Endpoint JSON'),

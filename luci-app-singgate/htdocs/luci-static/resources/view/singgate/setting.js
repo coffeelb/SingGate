@@ -283,23 +283,24 @@ return view.extend({
 		o.default = 'tproxy';
 		o.rmempty = false;
 
+		const parsePortSpec = p => {
+			const m = String(p || '').trim().match(/^(\d+)(?:-(\d+))?$/);
+			if (!m) return null;
+			const a = +m[1], b = m[2] != null ? +m[2] : a;
+			if (a < 1 || b < 1 || a > 65535 || b > 65535 || a > b) return null;
+			return a === b ? String(a) : `${a}-${b}`;
+		};
 		o = s.taboption('general', form.Value, 'ports', _('Routing ports'),
-			_('Specify ports to proxy, separated by commas.'));
+			_('Specify ports or ranges (e.g. 1-65535) to proxy, separated by commas.'));
 		o.rmempty = false;
 		o.validate = (section_id, value) => {
-			if (!section_id)
-				return true;
-			const parts = String(value || '').split(',').map(p => p.trim());
-			if (!parts.length)
-				return _('Enter ports from 1 to 65535 separated by ASCII commas (,).');
-			for (const p of parts) {
-				if (!/^\d+$/.test(p) || +p < 1 || +p > 65535)
-					return _('Enter ports from 1 to 65535 separated by ASCII commas (,).');
-			}
-			return true;
+			if (!section_id) return true;
+			const parts = String(value || '').split(',');
+			return parts.length && parts.every(parsePortSpec)
+				? true : _('Enter ports or ranges (1-65535) separated by ASCII commas (,).');
 		};
 		o.write = (section_id, value) => {
-			const ports = [ ...new Set(String(value || '').split(',').map(p => String(+p.trim()))) ];
+			const ports = [ ...new Set(String(value || '').split(',').map(parsePortSpec).filter(Boolean)) ];
 			uci.set('singgate', section_id, 'ports', ports.join(', '));
 		};
 

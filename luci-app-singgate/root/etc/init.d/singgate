@@ -64,6 +64,7 @@ ensure_fw4_rules() {
 	nft list table inet fw4 >/dev/null 2>&1 || return 0
 	if [ "$PROXY_MODE" = tun ]; then
 		nft list chain inet fw4 forward 2>/dev/null | grep -Fq 'comment "singgate tunnel"' &&
+			nft list chain inet fw4 forward 2>/dev/null | grep -Fq 'comment "singgate tunnel reply"' &&
 			nft list chain inet fw4 input 2>/dev/null | grep -Fq 'comment "singgate tunnel input"' && return 0
 	else
 		nft list chain inet fw4 input 2>/dev/null | grep -Fq 'comment "singgate tproxy input"' && return 0
@@ -251,8 +252,15 @@ start_service() {
 		restore_dnsmasq "$dnsmasq_file"
 	fi
 
+	local mem_mb gomem
+	mem_mb="$(awk '/^MemTotal:/ {printf "%d", $2/1024; exit}' /proc/meminfo 2>/dev/null)"
 	procd_open_instance main
 	procd_set_param command "$CORE" run --disable-color -D "$WORKDIR" -c "$RUNTIME_CONFIG"
+	if [ "${mem_mb:-0}" -gt 0 ] && [ "$mem_mb" -le 512 ]; then
+		gomem=$((mem_mb <= 256 ? (mem_mb * 45 / 100) : 192))
+		[ "$gomem" -lt 48 ] && gomem=48
+		procd_set_param env "GOMEMLIMIT=${gomem}MiB"
+	fi
 	procd_set_param respawn
 	procd_set_param term_timeout 8
 	procd_set_param limits nofile="1000000 1000000"
@@ -263,10 +271,9 @@ start_service() {
 	procd_set_param command /bin/sh -c '
 		while sleep 180; do
 			for f in "$1" "$2"; do
-				[ -f "$f" ] && [ -s "$f" ] || continue
-				kb="$(du -k "$f" 2>/dev/null)"
-				kb="${kb%%[!0-9]*}"
-				[ "${kb:-0}" -ge 50 ] && : > "$f"
+				[ -s "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -ge 131072 ] || continue
+				(tail -n 200 "$f" > "$f.trim" && cat "$f.trim" > "$f") 2>/dev/null || : > "$f"
+				rm -f "$f.trim"
 			done
 		done
 	' singgate-log "$LOG_FILE" "$CORE_LOG_FILE"

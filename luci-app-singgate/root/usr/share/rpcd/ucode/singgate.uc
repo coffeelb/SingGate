@@ -124,6 +124,22 @@ function readConfig(request) {
 	return { ok: true, content, saved };
 }
 
+function mkStaging(pattern, files, unlock) {
+	const p = fs.popen('/bin/mktemp -d ' + pattern);
+	const dir = p ? trim(p.read('line') ?? '') : '';
+	if (!p || p.close() != 0 || !length(dir))
+		return null;
+	return {
+		dir,
+		cleanup: result => {
+			for (let f in files) fs.unlink(dir + '/' + f);
+			fs.rmdir(dir);
+			if (unlock) saving = false;
+			return result;
+		}
+	};
+}
+
 function validateInput(request, save) {
 	const content = request.args.content;
 	if (saving)
@@ -138,38 +154,26 @@ function validateInput(request, save) {
 	if (!fs.stat(directory) && !fs.mkdir(directory, 0o700) && !fs.stat(directory))
 		return failure('Could not create the configuration directory.');
 
-	const temporary = fs.popen('/bin/mktemp -d /etc/singgate/.stage.XXXXXX');
-	if (!temporary)
+	const st = mkStaging('/etc/singgate/.stage.XXXXXX', [ 'runtime.json', 'config.json' ], true);
+	if (!st)
 		return failure('Could not create a temporary directory.');
 
-	const staging = trim(temporary.read('line') ?? '');
-	if (temporary.close() != 0 || !length(staging))
-		return failure('Could not create a temporary directory.');
-
-	const candidate = staging + '/config.json';
-	const runtime = staging + '/runtime.json';
-	const cleanup = result => {
-		fs.unlink(runtime);
-		fs.unlink(candidate);
-		fs.rmdir(staging);
-		saving = false;
-		return result;
-	};
-
+	const candidate = st.dir + '/config.json';
+	const runtime = st.dir + '/runtime.json';
 	if (fs.writefile(candidate, content) != length(content) || !fs.chmod(candidate, 0o600))
-		return cleanup(failure('Could not write the temporary configuration file.'));
+		return st.cleanup(failure('Could not write the temporary configuration file.'));
 
 	saving = true;
 	const deferred = validateConfig(candidate, runtime, { skeleton: true }, error => {
 		if (error)
-			return request.reply(cleanup(error));
+			return request.reply(st.cleanup(error));
 
 		if (save && !fs.rename(candidate, config))
-			return request.reply(cleanup(failure('Could not save the configuration file.')));
+			return request.reply(st.cleanup(failure('Could not save the configuration file.')));
 
-		request.reply(cleanup(save ? { ok: true, content } : { ok: true }));
+		request.reply(st.cleanup(save ? { ok: true, content } : { ok: true }));
 	});
-	return deferred ?? cleanup(failure('Could not run sing-box validation, or validation timed out.'));
+	return deferred ?? st.cleanup(failure('Could not run sing-box validation, or validation timed out.'));
 }
 
 function checkNodes(request) {
@@ -196,34 +200,22 @@ function checkNodes(request) {
 	if (!fs.stat(source)?.size)
 		return failure('Could not read the configuration file.');
 
-	const temporary = fs.popen('/bin/mktemp -d /tmp/.singgate-check.XXXXXX');
-	if (!temporary)
+	const st = mkStaging('/tmp/.singgate-check.XXXXXX', [ 'runtime.json', 'override.json' ], true);
+	if (!st)
 		return failure('Could not create a temporary directory.');
 
-	const staging = trim(temporary.read('line') ?? '');
-	if (temporary.close() != 0 || !length(staging))
-		return failure('Could not create a temporary directory.');
-
-	const overridePath = staging + '/override.json';
-	const runtime = staging + '/runtime.json';
-	const cleanup = result => {
-		fs.unlink(runtime);
-		fs.unlink(overridePath);
-		fs.rmdir(staging);
-		saving = false;
-		return result;
-	};
-
+	const overridePath = st.dir + '/override.json';
+	const runtime = st.dir + '/runtime.json';
 	if (fs.writefile(overridePath, payload) != length(payload) || !fs.chmod(overridePath, 0o600))
-		return cleanup(failure('Could not write the temporary configuration file.'));
+		return st.cleanup(failure('Could not write the temporary configuration file.'));
 
 	saving = true;
 	const deferred = validateConfig(source, runtime, { override: overridePath }, error => {
 		if (error)
-			return request.reply(cleanup(error));
-		request.reply(cleanup({ ok: true }));
+			return request.reply(st.cleanup(error));
+		request.reply(st.cleanup({ ok: true }));
 	});
-	return deferred ?? cleanup(failure('Could not run sing-box validation, or validation timed out.'));
+	return deferred ?? st.cleanup(failure('Could not run sing-box validation, or validation timed out.'));
 }
 
 function setLogLevel(request) {
@@ -334,11 +326,27 @@ function saveDomains(request) {
 	};
 	const dText = norm(direct);
 	const pText = norm(proxy);
-	if (fs.writefile(directList, dText) != length(dText) || !fs.chmod(directList, 0o600) ||
-	    fs.writefile(proxyList, pText) != length(pText) || !fs.chmod(proxyList, 0o600))
-		return failure('Could not save domain rules.');
 
-	return { ok: true };
+	const st = mkStaging('/etc/singgate/.dom.XXXXXX', [ 'direct.txt', 'proxy.txt' ], false);
+	if (!st)
+		return failure('Could not create a temporary directory.');
+
+	const tmpDirect = st.dir + '/direct.txt';
+	const tmpProxy = st.dir + '/proxy.txt';
+	if (fs.writefile(tmpDirect, dText) != length(dText) || !fs.chmod(tmpDirect, 0o600) ||
+	    fs.writefile(tmpProxy, pText) != length(pText) || !fs.chmod(tmpProxy, 0o600))
+		return st.cleanup(failure('Could not save domain rules.'));
+
+	const deferred = exec('/usr/bin/ucode', [ helper, 'validate-domains', tmpDirect, tmpProxy ], res => {
+		if (!res)
+			return request.reply(st.cleanup(failure('Could not validate domain rules.')));
+		if (res.code != 0)
+			return request.reply(st.cleanup(formatValidationError(res)));
+		if (!fs.rename(tmpDirect, directList) || !fs.rename(tmpProxy, proxyList))
+			return request.reply(st.cleanup(failure('Could not save domain rules.')));
+		request.reply(st.cleanup({ ok: true }));
+	});
+	return deferred ?? st.cleanup(failure('Could not validate domain rules.'));
 }
 
 return {
