@@ -52,7 +52,10 @@ jobs:
       - name: Validate package files
         run: |
           sh -n luci-app-singgate/root/etc/init.d/singgate
+          sh -n luci-app-singgate/root/etc/uci-defaults/99-singgate-uci
           jq empty luci-app-singgate/root/usr/share/singgate/config.default.json
+          jq empty luci-app-singgate/root/usr/share/luci/menu.d/luci-app-singgate.json
+          jq empty luci-app-singgate/root/usr/share/rpcd/acl.d/luci-app-singgate.json
           msgfmt -c -o /dev/null luci-app-singgate/po/zh_Hans/singgate.po
           for f in luci-app-singgate/htdocs/luci-static/resources/view/singgate/*.js; do
             node --check "$f"
