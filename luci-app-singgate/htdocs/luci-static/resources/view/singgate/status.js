@@ -44,7 +44,7 @@ const STATUS_CSS = `
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 10px 26px;
-	padding: 10px 14px;
+	padding: 10px 14px 1rem;
 }
 .singgate-conn-item {
 	display: inline-flex;
@@ -65,13 +65,18 @@ const STATUS_CSS = `
 html[data-darkmode="true"] .singgate-conn-status.success { color: #4ade80; background: rgba(74, 222, 128, .15); }
 html[data-darkmode="true"] .singgate-conn-status.danger { color: #f87171; background: rgba(248, 113, 113, .15); }
 html[data-darkmode="true"] .singgate-conn-status.muted { color: #9ca3af; background: rgba(156, 163, 175, .15); }
+.singgate-log-header,
 .singgate-log-toolbar {
 	display: flex;
 	align-items: center;
-	justify-content: flex-end;
 	flex-wrap: wrap;
 	gap: 8px;
-	margin-bottom: 10px;
+}
+.singgate-log-toolbar {
+	margin-left: auto;
+	justify-content: flex-end;
+	font-size: 1rem;
+	font-weight: normal;
 }
 .singgate-log-level-label {
 	font-size: 12px;
@@ -176,9 +181,11 @@ return view.extend({
 			return {
 				sync,
 				el: E('div', { 'class': 'cbi-section' }, [
-					E('h3', meta.label),
+					E('h3', { 'class': 'singgate-log-header' }, [
+						meta.label,
+						E('span', { 'class': 'singgate-log-toolbar' }, actions)
+					]),
 					E('div', { 'class': 'cbi-section-node', 'style': 'padding: 1em' }, [
-						E('div', { 'class': 'singgate-log-toolbar' }, actions),
 						errorEl,
 						textareaEl
 					])
