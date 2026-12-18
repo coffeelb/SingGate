@@ -303,9 +303,19 @@ service_stopped() {
 }
 
 reload_service() {
-	[ ! -s "$RUNTIME_CONFIG" ] || log 'Reloading service...'
-	stop
-	start
+	local active_node was_running=0
+	[ -s "$RUNTIME_CONFIG" ] && was_running=1
+	config_load singgate
+	config_get active_node config active_node "disabled"
+	if [ -n "$active_node" ] && [ "$active_node" != "disabled" ]; then
+		[ "$was_running" = 1 ] && log 'Reloading service...'
+		stop
+		start
+	else
+		stop
+		start
+		[ "$was_running" = 1 ] && log 'Service stopped.'
+	fi
 }
 
 service_triggers() {
