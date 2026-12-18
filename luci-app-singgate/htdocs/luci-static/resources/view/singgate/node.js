@@ -549,11 +549,6 @@ return view.extend({
 		addOpt(form.Value, 'down_mbps', _('Download bandwidth (Mbps)'), null, {
 			modalonly: true, datatype: 'uinteger', placeholder: '80', optional: true, depends: [[ 'type', 'hysteria2' ]]
 		});
-		addOpt(form.ListValue, 'bbr_profile', _('BBR profile'), null, {
-			modalonly: true, default: '',
-			values: [[ '', _('Default') ], [ 'conservative', _('Conservative') ], [ 'standard', _('Standard') ], [ 'aggressive', _('Aggressive') ]],
-			depends: [[ 'type', 'hysteria2' ]]
-		});
 		o = addOpt(form.Value, 'server_ports', _('Port hopping'),
 			_('Optional UDP port range(s) for port hopping, e.g. 20000:50000 (comma-separated).'), {
 			modalonly: true, placeholder: '20000:50000', optional: true, depends: [[ 'type', 'hysteria2' ]]

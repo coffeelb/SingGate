@@ -681,18 +681,6 @@ msgstr "无法加载域名规则，当前已设为只读以防覆盖原有配置
 msgid "Could not validate domain rules."
 msgstr "无法校验域名规则。"
 
-msgid "BBR profile"
-msgstr "BBR 策略"
-
-msgid "Conservative"
-msgstr "保守"
-
-msgid "Standard"
-msgstr "标准"
-
-msgid "Aggressive"
-msgstr "激进"
-
 msgid "Port hopping"
 msgstr "端口跳跃"
 

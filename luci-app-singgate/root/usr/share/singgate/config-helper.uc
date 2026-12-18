@@ -476,9 +476,6 @@ function compileNode(node) {
 		const down = int(node.down_mbps ?? 0);
 		if (up > 0) ob.up_mbps = up;
 		if (down > 0) ob.down_mbps = down;
-		const bbrProfile = lc(trim('' + (node.bbr_profile ?? '')));
-		if (index([ 'conservative', 'standard', 'aggressive' ], bbrProfile) >= 0)
-			ob.bbr_profile = bbrProfile;
 		if (node.obfs_type == 'salamander' && nonEmpty(node.obfs_password))
 			ob.obfs = { type: 'salamander', password: '' + node.obfs_password };
 		return { kind: 'outbound', data: ob };
