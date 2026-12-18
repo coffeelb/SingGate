@@ -271,7 +271,7 @@ return view.extend({
 		o.value('disabled', _('Disabled'));
 		for (const sec of uci.sections('singgate', 'node')) {
 			const proto = (sec.type || '').toUpperCase();
-			o.value(sec['.name'], proto ? '%s (%s)'.format(sec.label || sec['.name'], proto) : (sec.label || sec['.name']));
+			o.value(sec['.name'], proto ? '%s [%s]'.format(sec.label || sec['.name'], proto) : (sec.label || sec['.name']));
 		}
 		o.default = 'disabled';
 		o.rmempty = false;
