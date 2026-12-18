@@ -203,9 +203,6 @@ msgstr "通过"
 msgid "failed"
 msgstr "失败"
 
-msgid "Runtime logs"
-msgstr "运行日志"
-
 msgid "SingGate log"
 msgstr "SingGate 日志"
 
@@ -587,33 +584,6 @@ msgstr "无法读取校验覆盖文件。"
 
 msgid "Could not write runtime configuration."
 msgstr "无法写入运行时配置文件。"
-
-msgid "No valid proxy ports configured."
-msgstr "未配置有效的代理端口。"
-
-msgid "No valid LAN listen interface found."
-msgstr "未找到有效的 LAN 监听接口。"
-
-msgid "Could not write nftables rules."
-msgstr "无法写入 nftables 规则。"
-
-msgid "Could not read decompiled rule-set JSON."
-msgstr "无法读取反编译的规则集 JSON。"
-
-msgid "Invalid decompiled rule-set JSON."
-msgstr "反编译的规则集 JSON 格式无效。"
-
-msgid "Decompiled rule-set has no rules array."
-msgstr "反编译的规则集中缺少 rules 数组。"
-
-msgid "Invalid CIDR entry in rule-set."
-msgstr "规则集中存在无效的 CIDR 条目。"
-
-msgid "Rule-set is missing IPv4 or IPv6 ranges."
-msgstr "规则集缺少 IPv4 或 IPv6 网段。"
-
-msgid "Could not write cn.nft."
-msgstr "无法写入 cn.nft。"
 
 msgid "Log settings are managed on the Status & logs page. Remove \"log\" from the JSON configuration."
 msgstr "日志设置由「状态日志」页面统一管理，请从 JSON 配置中移除 \"log\" 字段。"

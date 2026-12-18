@@ -248,6 +248,14 @@ start_service() {
 
 	clear_core_log
 
+	local key cur target=7500000
+	for key in rmem_max wmem_max; do
+		cur="$(cat "/proc/sys/net/core/$key" 2>/dev/null)"
+		if [ -n "$cur" ] && [ "$cur" -lt "$target" ] 2>/dev/null; then
+			printf '%s\n' "$target" > "/proc/sys/net/core/$key" 2>/dev/null || true
+		fi
+	done
+
 	procd_open_instance main
 	procd_set_param command "$CORE" run --disable-color -D "$WORKDIR" -c "$RUNTIME_CONFIG"
 	procd_set_param respawn

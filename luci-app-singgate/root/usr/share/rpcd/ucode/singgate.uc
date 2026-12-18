@@ -87,11 +87,8 @@ function status(request) {
 			running: !!instance?.running,
 			pid: instance?.running ? instance.pid : null,
 			enabled,
-			active_node: activeNode,
 			log_level: index([ 'error', 'warn', 'info', 'debug' ], logLevel) >= 0 ? logLevel : 'warn',
 			panel_enabled: uci.get('singgate', 'config', 'panel_enabled') == '1',
-			installed: fs.access(core, 'x'),
-			configured: enabled && uci.get('singgate', activeNode) == 'node',
 			cn_cached: !!cnStat?.size,
 			cn_mtime: cnStat?.size ? cnStat.mtime : null,
 			cn_bundled_date: readBundledCnDate()
@@ -119,7 +116,7 @@ function readConfig(request) {
 	if (length(content) > maxSize)
 		return failure('The configuration file exceeds the 48 KiB web editor limit.');
 
-	return { ok: true, content, saved };
+	return { ok: true, content };
 }
 
 function mkStaging(pattern, files) {
@@ -252,11 +249,8 @@ function connectionCheck(request) {
 		return failure('Invalid test target.');
 
 	const fetchBin = fs.access('/bin/uclient-fetch', 'x') ? '/bin/uclient-fetch' : '/usr/bin/uclient-fetch';
-	const started = clock(true);
 	return exec(fetchBin, [ '-q', '-T', '5', '-O', '/dev/null', url ], result => {
-		const finished = clock(true);
-		const ms = int(((finished[0] - started[0]) * 1000) + ((finished[1] - started[1]) / 1000000));
-		request.reply({ ok: true, result: result?.code == 0, ms: ms >= 0 ? ms : 0 });
+		request.reply({ ok: true, result: result?.code == 0 });
 	}) ?? failure('Could not run connectivity check.');
 }
 
@@ -270,7 +264,7 @@ function updateCn(request) {
 
 function serviceAction(request) {
 	const action = request.args.action;
-	if (index([ 'start', 'stop', 'restart', 'enable', 'disable', 'clear_log', 'clear_core_log' ], action) < 0)
+	if (index([ 'start', 'stop', 'restart', 'clear_log', 'clear_core_log' ], action) < 0)
 		return failure('Invalid service action.');
 
 	if (action == 'start' || action == 'restart') {

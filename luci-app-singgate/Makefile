@@ -12,7 +12,7 @@ PKG_LICENSE_FILES:=LICENSE
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
 
 LUCI_TITLE:=SingGate - minimal sing-box service control and JSON config editor
-LUCI_DEPENDS:=+luci-base +luci-app-firewall +sing-box +kmod-tun +kmod-nft-tproxy +firewall4 +ca-bundle
+LUCI_DEPENDS:=+luci-base +luci-app-firewall +sing-box +kmod-tun +kmod-nft-tproxy +kmod-nft-socket +firewall4 +ca-bundle
 LUCI_PKGARCH:=all
 
 include $(TOPDIR)/feeds/luci/luci.mk

@@ -173,14 +173,6 @@ function parseIp6Cidr(s) {
 	return lc(pref != null ? addr + '/' + pref : addr + '/128');
 }
 
-function validIpOrCidr4(s) {
-	return parseIp4Cidr(s) != null;
-}
-
-function validIpOrCidr6(s) {
-	return parseIp6Cidr(s) != null;
-}
-
 function splitTokens(val) {
 	if (type(val) == 'array')
 		val = join(' ', val);
@@ -218,8 +210,6 @@ function inspectFields(cfg) {
 					if (type(a) == 'string' && index(a, ':') >= 0)
 						tunIpv6 = 1;
 				}
-				if (ib.inet6_address != null && ib.inet6_address != '')
-					tunIpv6 = 1;
 			}
 			if (ib.type == 'tproxy' && type(ib.listen_port) == 'int') {
 				proxyMode = 'tproxy';
@@ -253,7 +243,7 @@ function rejectFakeIp(cfg) {
 function isPlaceholderHost(val) {
 	if (type(val) != 'string')
 		return true;
-	const host = lc(trim(replace(val, /\]+$/, '')));
+	const host = lc(trim(replace(val, /^\[+|\]+$/g, '')));
 	return index([ '', '192.0.2.1', 'example.com' ], host) >= 0;
 }
 
@@ -373,7 +363,7 @@ function buildTls(node, required) {
 	const t = lc('' + (node.type ?? ''));
 	const sec = lc('' + (node.security ?? ''));
 	const isReality = (t == 'vless' && sec == 'reality');
-	const enabled = required || isReality || (sec == 'tls') || (sec == '' && node.tls == '1');
+	const enabled = required || isReality || (t == 'http' ? node.tls == '1' : sec == 'tls');
 	if (!enabled)
 		return null;
 
@@ -382,7 +372,7 @@ function buildTls(node, required) {
 		tls.server_name = trim('' + node.tls_sni);
 	if (node.tls_insecure == '1' && !isReality)
 		tls.insecure = true;
-	if (nonEmpty(node.tls_alpn) && !isReality) {
+	if (nonEmpty(node.tls_alpn) && !isReality && t != 'http') {
 		const alpn = splitTokens(node.tls_alpn);
 		if (length(alpn))
 			tls.alpn = alpn;
@@ -399,7 +389,7 @@ function buildTls(node, required) {
 			tls.reality.short_id = trim('' + node.reality_short_id);
 		const fp = trim('' + (node.utls_fingerprint ?? '')) || 'chrome';
 		tls.utls = { enabled: true, fingerprint: fp };
-	} else if (node.utls_enabled == '1') {
+	} else if (node.utls_enabled == '1' && index([ 'vless', 'trojan', 'anytls' ], t) >= 0) {
 		const fp = trim('' + (node.utls_fingerprint ?? '')) || 'chrome';
 		tls.utls = { enabled: true, fingerprint: fp };
 	}
@@ -759,10 +749,9 @@ function injectRuntimeRules(cfg, uci, ipv6Support) {
 }
 
 function loadOverrides(overridePath) {
-	const path = overridePath || getenv('OVERRIDE_FILE');
-	if (!path)
+	if (!overridePath)
 		return null;
-	const raw = fs.readfile(path);
+	const raw = fs.readfile(overridePath);
 	if (raw == null)
 		fail('Could not read override file.');
 	let ov;
@@ -782,7 +771,7 @@ function cmdPrepare(src, dst, opts) {
 	const uci = cursor();
 	const ov = loadOverrides(opts?.override);
 	const cfgOpt = (k, def) => ov?.[k] ?? uci.get('singgate', 'config', k) ?? def;
-	const checkSkeleton = !!opts?.skeleton || getenv('CHECK_SKELETON') == '1';
+	const checkSkeleton = !!opts?.skeleton;
 	const tunDev = getenv('TUN_DEVICE') || 'singgate0';
 	const coreMark = int(getenv('CORE_MARK') || '134217728');
 	const coreLogFile = getenv('CORE_LOG_FILE');
@@ -865,10 +854,10 @@ function cmdPrepare(src, dst, opts) {
 	}
 	cfg.inbounds = [ proxyInbound, ...keptInbounds ];
 
-	const panelEnabled = (getenv('PANEL_ENABLED') ?? cfgOpt('panel_enabled', '0')) == '1';
-	const rawPort = int(getenv('PANEL_PORT') ?? cfgOpt('panel_port', '9091'));
+	const panelEnabled = cfgOpt('panel_enabled', '0') == '1';
+	const rawPort = int(cfgOpt('panel_port', '9091'));
 	const panelPort = (rawPort >= 1 && rawPort <= 65535) ? rawPort : 9091;
-	const panelSecret = getenv('PANEL_SECRET') ?? cfgOpt('panel_secret', '');
+	const panelSecret = cfgOpt('panel_secret', '');
 
 	let logLevel = lc(trim('' + cfgOpt('log_level', '')));
 	if (index([ 'error', 'warn', 'info', 'debug' ], logLevel) < 0)
@@ -967,14 +956,6 @@ function cmdFirewall(src, dst) {
 		fail('No valid LAN listen interface found.');
 	const lanDevExpr = join(', ', map(lanDevs, d => '"' + d + '"'));
 
-	// ACL & global proxy clients
-	let aclMode = uci.get('singgate', 'config', 'acl_mode') || 'all';
-	if (aclMode != 'bypass' && aclMode != 'proxy')
-		aclMode = 'all';
-
-	const acl = aclMode != 'all' ? parseClientSets(uci, [ 'acl_mac', 'acl_ipv4', 'acl_ipv6' ]) : { macs: [], ip4s: [], ip6s: [] };
-	const gcl = parseClientSets(uci, [ 'global_clients' ]);
-
 	// IPv6 & QUIC policy
 	const ipv6Support = uci.get('singgate', 'config', 'ipv6_support') != '0';
 	const quicReject = uci.get('singgate', 'config', 'quic_reject') != '0';
@@ -989,24 +970,33 @@ function cmdFirewall(src, dst) {
 		ipv6Bypass = 'meta nfproto ipv6 return';
 	}
 
+	// ACL & global proxy clients
+	let aclMode = uci.get('singgate', 'config', 'acl_mode') || 'all';
+	if (aclMode != 'bypass' && aclMode != 'proxy')
+		aclMode = 'all';
+
+	const aclOpts = ipv6Support ? [ 'acl_mac', 'acl_ipv4', 'acl_ipv6' ] : [ 'acl_mac', 'acl_ipv4' ];
+	const acl = aclMode != 'all' ? parseClientSets(uci, aclOpts) : { macs: [], ip4s: [], ip6s: [] };
+	const gcl = parseClientSets(uci, [ 'global_clients' ]);
+	const hasGlobal = length(gcl.macs) > 0 || length(gcl.ip4s) > 0 || length(gcl.ip6s) > 0;
+
 	const rawDnsmasqPort = uci.get_first('dhcp', 'dnsmasq', 'port');
 	const dnsmasqPort = (rawDnsmasqPort == null || rawDnsmasqPort == '') ? 53 : (match(rawDnsmasqPort, /^[0-9]+$/) ? int(rawDnsmasqPort) : 0);
 
-	const emitBypassChain = (target, name, terminal, isLan) => {
-		const doChain = name + '_do';
-		push(target, '\tchain ' + name + ' {');
+	const emitPrivateGuards = target => {
 		if (ipv6Bypass)
 			push(target, '\t\t' + ipv6Bypass);
 		push(target,
-			'\t\tfib daddr type { local, broadcast, multicast, anycast } return',
-			'\t\tip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return',
-			'\t\tip6 daddr { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 } return'
+			'\t\tip daddr @private4 return',
+			'\t\tip6 daddr @private6 return',
+			'\t\tfib daddr type { local, broadcast, multicast, anycast } return'
 		);
-		if (isLan) {
-			if (length(gcl.macs)) push(target, '\t\tether saddr @global_mac goto ' + doChain);
-			if (length(gcl.ip4s)) push(target, '\t\tip saddr @global_ip4 goto ' + doChain);
-			if (length(gcl.ip6s)) push(target, '\t\tip6 saddr @global_ip6 goto ' + doChain);
-		}
+	};
+
+	const emitBypassChain = (target, name, terminal) => {
+		const doChain = name + '_do';
+		push(target, '\tchain ' + name + ' {');
+		emitPrivateGuards(target);
 		push(target,
 			'\t\tip daddr @cn4 return',
 			'\t\tip6 daddr @cn6 return',
@@ -1024,6 +1014,8 @@ function cmdFirewall(src, dst) {
 	const lines = [
 		'table inet singgate {',
 		'\tset ports { type inet_service; flags interval; auto-merge; elements = { ' + join(', ', portList) + ' }; }',
+		'\tset private4 { type ipv4_addr; flags interval; auto-merge; elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 }; }',
+		'\tset private6 { type ipv6_addr; flags interval; auto-merge; elements = { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 }; }',
 		'\tset cn4 { type ipv4_addr; flags interval; auto-merge; }',
 		'\tset cn6 { type ipv6_addr; flags interval; auto-merge; }'
 	];
@@ -1054,21 +1046,33 @@ function cmdFirewall(src, dst) {
 			);
 		}
 		push(lines, '\t}');
-		emitBypassChain(lines, 'bypass', 'goto tproxy_do', true);
-		emitBypassChain(lines, 'bypass_out', 'meta mark set meta mark | ' + tunMark, false);
+		emitBypassChain(lines, 'bypass', 'goto tproxy_do');
+		emitBypassChain(lines, 'bypass_out', 'meta mark set meta mark | ' + tunMark);
 	} else {
-		emitBypassChain(lines, 'bypass', 'meta mark set meta mark | ' + tunMark, true);
+		emitBypassChain(lines, 'bypass', 'meta mark set meta mark | ' + tunMark);
 	}
 
+	if (hasGlobal) {
+		push(lines, '\tchain bypass_global {');
+		emitPrivateGuards(lines);
+		push(lines, '\t\tgoto bypass_do', '\t}');
+	}
+
+	push(lines, '\tchain lan_proxy {');
+	if (hasGlobal) {
+		push(lines, '\t\tudp dport { 67, 68, 546, 547 } return');
+		if (length(gcl.macs)) push(lines, '\t\tether saddr @global_mac goto bypass_global');
+		if (length(gcl.ip4s)) push(lines, '\t\tip saddr @global_ip4 goto bypass_global');
+		if (length(gcl.ip6s)) push(lines, '\t\tip6 saddr @global_ip6 goto bypass_global');
+		push(lines, '\t\tth dport @ports goto bypass');
+	} else {
+		push(lines,
+			'\t\tth dport != @ports return',
+			'\t\tudp dport { 67, 68, 546, 547 } return',
+			'\t\tgoto bypass'
+		);
+	}
 	push(lines,
-		'\tchain lan_proxy {',
-		'\t\tudp dport { 67, 68, 546, 547 } return'
-	);
-	if (length(gcl.macs)) push(lines, '\t\tether saddr @global_mac goto bypass');
-	if (length(gcl.ip4s)) push(lines, '\t\tip saddr @global_ip4 goto bypass');
-	if (length(gcl.ip6s)) push(lines, '\t\tip6 saddr @global_ip6 goto bypass');
-	push(lines,
-		'\t\tth dport @ports goto bypass',
 		'\t}',
 		'\tchain prerouting {',
 		'\t\ttype filter hook prerouting priority -90; policy accept;'
@@ -1076,10 +1080,14 @@ function cmdFirewall(src, dst) {
 	if (info.proxyMode == 'tproxy')
 		push(lines, '\t\tiifname "lo" meta mark & ' + tunMark + ' != 0 meta l4proto { tcp, udp } goto tproxy_do');
 	push(lines,
-		'\t\tct status dnat return',
 		'\t\tiifname != { ' + lanDevExpr + ' } return',
-		'\t\tmeta l4proto != { tcp, udp } return',
-		'\t\tct direction reply return'
+		'\t\tmeta l4proto != { tcp, udp } return'
+	);
+	if (info.proxyMode == 'tproxy')
+		push(lines, '\t\tmeta l4proto tcp socket transparent 1 socket wildcard 0 meta mark set meta mark | ' + tunMark + ' accept');
+	push(lines,
+		'\t\tct direction reply return',
+		'\t\tct status dnat return'
 	);
 	emitAclDispatch(lines, aclMode, acl, gcl, 'lan_proxy');
 	push(lines, '\t}');
@@ -1093,9 +1101,9 @@ function cmdFirewall(src, dst) {
 			'\tchain dns_hijack {',
 			'\t\ttype nat hook prerouting priority dstnat; policy accept;',
 			'\t\tiifname != { ' + lanDevExpr + ' } return',
-			'\t\tfib daddr type local return',
 			'\t\tmeta l4proto != { tcp, udp } return',
-			'\t\tth dport != 53 return'
+			'\t\tth dport != 53 return',
+			'\t\tfib daddr type local return'
 		);
 		emitAclDispatch(lines, aclMode, acl, gcl, 'dns_hijack_do');
 		push(lines, '\t}');
@@ -1108,8 +1116,9 @@ function cmdFirewall(src, dst) {
 		'\t\tmeta mark & ' + coreMark + ' != 0 return',
 		'\t\tmeta l4proto != { tcp, udp } return',
 		'\t\tct direction reply return',
+		'\t\tth dport != @ports return',
 		'\t\tudp dport { 67, 123, 547 } return',
-		'\t\tth dport @ports goto ' + outChain,
+		'\t\tgoto ' + outChain,
 		'\t}',
 		'}'
 	);
@@ -1147,10 +1156,12 @@ function cmdBuildCnNft(src, dst) {
 			continue;
 		const list = type(rule.ip_cidr) == 'array' ? rule.ip_cidr : [ rule.ip_cidr ];
 		for (let item in list) {
-			if (validIpOrCidr4(item))
-				push(v4, index(item, '/') >= 0 ? item : item + '/32');
-			else if (validIpOrCidr6(item))
-				push(v6, index(item, '/') >= 0 ? item : item + '/128');
+			const v4Item = parseIp4Cidr(item);
+			const v6Item = v4Item == null ? parseIp6Cidr(item) : null;
+			if (v4Item != null)
+				push(v4, v4Item);
+			else if (v6Item != null)
+				push(v6, v6Item);
 			else
 				fail('Invalid CIDR entry in rule-set.');
 		}

@@ -43,7 +43,7 @@ Instead of bloated multi-node `selector`/`urltest` policy generators, SingGate c
 
 ```text
 .
-├── luci-app-singgate/   # SingGate LuCI app (depends on luci-base, luci-app-firewall, sing-box, kmod-tun, kmod-nft-tproxy, firewall4, ca-bundle)
+├── luci-app-singgate/   # SingGate LuCI app (depends on luci-base, luci-app-firewall, sing-box, kmod-tun, kmod-nft-tproxy, kmod-nft-socket, firewall4, ca-bundle)
 └── sing-box/            # OpenWrt package for sing-box v1.15.0-beta.1
 ```
 
