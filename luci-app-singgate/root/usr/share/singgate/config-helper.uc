@@ -8,8 +8,6 @@ import { connect } from 'ubus';
 const DEFAULT_PORTS_FILE = '/usr/share/singgate/proxy-ports.default';
 const CN_CACHE = '/etc/singgate/cn.nft';
 const CN_DEFAULT = '/usr/share/singgate/cn.nft';
-const DEFAULT_DIRECT_LIST = '/etc/singgate/direct.txt';
-const DEFAULT_PROXY_LIST = '/etc/singgate/proxy.txt';
 
 function fail(msg) {
 	warn(msg + '\n');
@@ -347,6 +345,23 @@ function parsePortRange(tok, sep, forceRange) {
 	return (forceRange || a != b) ? sprintf('%d%s%d', a, sep, b) : sprintf('%d', a);
 }
 
+function parseDurationMs(raw) {
+	const s = trim('' + (raw ?? ''));
+	if (!match(s, /^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$/))
+		return -1;
+	const units = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 };
+	let total = 0;
+	for (let m in match(s, /([0-9]+)(\.([0-9]+))?(ms|s|m|h|d)/g)) {
+		const mult = units[m[4]];
+		total += int(replace(m[1], /^0+/, '') || '0') * mult;
+		if (m[3] != null && length(m[3])) {
+			const frac = replace(substr(m[3] + '000', 0, 3), /^0+/, '') || '0';
+			total += int(frac) * mult / 1000;
+		}
+	}
+	return total;
+}
+
 function requireServer(val, label) {
 	const s = trim('' + (val ?? ''));
 	if (!length(s) || isPlaceholderHost(s))
@@ -459,18 +474,26 @@ function compileNode(node) {
 			type: 'hysteria2',
 			tag: 'main-out',
 			server,
-			server_port,
 			password: '' + node.password,
 			tls: buildTls(node, true)
 		};
-		if (nonEmpty(node.server_ports)) {
-			const hops = map(splitTokens(node.server_ports), tok =>
-				parsePortRange(tok, ':', true) || fail(label + ': invalid port hopping entry "' + tok + '".'));
-			if (length(hops)) {
-				ob.server_ports = unique(hops);
-				if (nonEmpty(node.hop_interval))
-					ob.hop_interval = trim('' + node.hop_interval);
+		const hops = nonEmpty(node.server_ports)
+			? map(splitTokens(node.server_ports), tok =>
+				parsePortRange(tok, ':', true) || fail(label + ': invalid port hopping entry "' + tok + '".'))
+			: [];
+		if (length(hops)) {
+			ob.server_ports = unique(hops);
+			if (nonEmpty(node.hop_interval)) {
+				const hi = trim('' + node.hop_interval);
+				const hiMs = parseDurationMs(hi);
+				if (hiMs < 0)
+					fail(label + ': invalid hop interval "' + hi + '".');
+				if (hiMs < 5000)
+					fail(label + ': hop interval must be at least 5s.');
+				ob.hop_interval = hi;
 			}
+		} else {
+			ob.server_port = server_port;
 		}
 		const up = int(node.up_mbps ?? 0);
 		const down = int(node.down_mbps ?? 0);
@@ -595,83 +618,6 @@ function compileNode(node) {
 	fail(label + ': unsupported protocol "' + t + '".');
 }
 
-function loadRuleFile(path) {
-	const raw = fs.readfile(path);
-	if (raw == null)
-		return { domains: [], ip4: [], ip6: [] };
-	const seen = {};
-	const domains = [];
-	const ip4 = [];
-	const ip6 = [];
-	const lines = split(raw, /\r?\n/);
-	for (let idx = 0; idx < length(lines); idx++) {
-		const body = replace(lines[idx], /[ \t]*#.*$/, '');
-		const clean = trim(body);
-		if (!length(clean))
-			continue;
-		if (clean != body)
-			fail(sprintf('Invalid entry in %s line %d: %s', path, idx + 1, body));
-		const v4 = parseIp4Cidr(clean);
-		if (v4 != null) {
-			if (!seen['4:' + v4]) { seen['4:' + v4] = true; push(ip4, v4); }
-			continue;
-		}
-		const v6 = parseIp6Cidr(clean);
-		if (v6 != null) {
-			if (!seen['6:' + v6]) { seen['6:' + v6] = true; push(ip6, v6); }
-			continue;
-		}
-		if (match(clean, /^([0-9]+\.){3}[0-9]+(\/[0-9]+)?$/) || index(clean, ':') >= 0)
-			fail(sprintf('Invalid entry in %s line %d: %s', path, idx + 1, clean));
-
-		let d = lc(clean);
-		d = replace(d, /^(\*\.|\.)+/, '');
-		d = replace(d, /\.+$/, '');
-		const labels = split(d, '.');
-		if (!length(d) || length(d) > 253 || length(labels) < 2 ||
-		    !match(labels[length(labels) - 1], /^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/))
-			fail(sprintf('Invalid entry in %s line %d: %s', path, idx + 1, clean));
-		for (let label in labels) {
-			if (!match(label, /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/))
-				fail(sprintf('Invalid entry in %s line %d: %s', path, idx + 1, clean));
-		}
-		if (!seen['d:' + d]) {
-			seen['d:' + d] = true;
-			push(domains, d);
-		}
-	}
-	return { domains, ip4, ip6 };
-}
-
-function loadRuleLists(directPath, proxyPath) {
-	const direct = loadRuleFile(directPath || getenv('DIRECT_LIST') || DEFAULT_DIRECT_LIST);
-	const proxy = loadRuleFile(proxyPath || getenv('PROXY_LIST') || DEFAULT_PROXY_LIST);
-	for (let key in [ 'domains', 'ip4', 'ip6' ]) {
-		if (!length(direct[key]) || !length(proxy[key]))
-			continue;
-		const map = {};
-		for (let item in direct[key])
-			map[item] = true;
-		for (let item in proxy[key]) {
-			if (map[item])
-				fail('Entry appears in both direct.txt and proxy.txt: ' + item);
-		}
-	}
-	return { direct, proxy };
-}
-
-function cmdDnsmasqDomains() {
-	const lists = loadRuleLists();
-	for (let dom in lists.direct.domains)
-		print('force_direct_dyn ' + dom + '\n');
-	for (let dom in lists.proxy.domains)
-		print('force_proxy_dyn ' + dom + '\n');
-}
-
-function cmdValidateDomains(directPath, proxyPath) {
-	loadRuleLists(directPath, proxyPath);
-}
-
 function parseClientSets(uci, opts) {
 	const macs = [];
 	const ip4s = [];
@@ -706,22 +652,14 @@ function hasLegacyDnsRules(rules) {
 	return false;
 }
 
-function injectDomains(cfg, uci, ipv6Support) {
-	const lists = loadRuleLists();
-	const directDomains = lists.direct.domains;
-	const proxyDomains = lists.proxy.domains;
-	const directCidrs = [ ...lists.direct.ip4, ...lists.direct.ip6 ];
-	const proxyCidrs = [ ...lists.proxy.ip4, ...lists.proxy.ip6 ];
+function injectRuntimeRules(cfg, uci, ipv6Support) {
 	const gcl = parseClientSets(uci, [ 'global_clients' ]);
 	const gMacs = gcl.macs;
 	const gCidrs = [ ...gcl.ip4s, ...gcl.ip6s ];
 	const hasGlobal = length(gMacs) > 0 || length(gCidrs) > 0;
-	const hasRules = length(directDomains) > 0 || length(proxyDomains) > 0 ||
-		length(directCidrs) > 0 || length(proxyCidrs) > 0 || hasGlobal;
-	if (!hasRules && ipv6Support)
+	if (!hasGlobal && ipv6Support)
 		return;
 
-	let directOut = null;
 	let firstProxyOut = null;
 	const nonProxyTags = {};
 	if (type(cfg.outbounds) == 'array') {
@@ -729,10 +667,7 @@ function injectDomains(cfg, uci, ipv6Support) {
 			if (type(ob) != 'object' || type(ob.type) != 'string' || type(ob.tag) != 'string' || !length(ob.tag))
 				continue;
 			const t = lc(ob.type);
-			if (t == 'direct') {
-				if (!directOut) directOut = ob.tag;
-				nonProxyTags[ob.tag] = true;
-			} else if (t == 'block' || t == 'dns') {
+			if (t == 'direct' || t == 'block' || t == 'dns') {
 				nonProxyTags[ob.tag] = true;
 			} else if (!firstProxyOut) {
 				firstProxyOut = ob.tag;
@@ -740,7 +675,7 @@ function injectDomains(cfg, uci, ipv6Support) {
 		}
 	}
 
-	if (hasRules) {
+	if (hasGlobal) {
 		if (!firstProxyOut && type(cfg.endpoints) == 'array') {
 			for (let ep in cfg.endpoints) {
 				if (type(ep) == 'object' && type(ep.type) == 'string' && !match(lc(ep.type), /-server$/) && type(ep.tag) == 'string' && length(ep.tag)) {
@@ -752,11 +687,8 @@ function injectDomains(cfg, uci, ipv6Support) {
 		const finalTag = (type(cfg.route.final) == 'string' && length(cfg.route.final) && !nonProxyTags[cfg.route.final])
 			? cfg.route.final : null;
 		const proxyOut = finalTag || firstProxyOut;
-
-		if ((length(directDomains) || length(directCidrs)) && !directOut)
-			fail('Direct domain rules require a direct outbound in configuration.');
-		if ((length(proxyDomains) || length(proxyCidrs) || hasGlobal) && !proxyOut)
-			fail('Proxy domain rules require a proxy outbound in configuration.');
+		if (!proxyOut)
+			fail('Global proxy clients require a proxy outbound in configuration.');
 
 		const rules = type(cfg.route.rules) == 'array' ? cfg.route.rules : [];
 		let idx = 0;
@@ -773,50 +705,9 @@ function injectDomains(cfg, uci, ipv6Support) {
 			push(nextRules, { source_mac_address: gMacs, action: 'route', outbound: proxyOut });
 		if (length(gCidrs))
 			push(nextRules, { source_ip_cidr: gCidrs, action: 'route', outbound: proxyOut });
-		if (length(directDomains))
-			push(nextRules, { domain_suffix: directDomains, action: 'route', outbound: directOut });
-		if (length(directCidrs))
-			push(nextRules, { ip_cidr: directCidrs, action: 'route', outbound: directOut });
-		if (length(proxyDomains))
-			push(nextRules, { domain_suffix: proxyDomains, action: 'route', outbound: proxyOut });
-		if (length(proxyCidrs))
-			push(nextRules, { ip_cidr: proxyCidrs, action: 'route', outbound: proxyOut });
 		for (let i = idx; i < length(rules); i++)
 			push(nextRules, rules[i]);
 		cfg.route.rules = nextRules;
-	}
-
-	const defRes = type(cfg.route.default_domain_resolver) == 'string'
-		? cfg.route.default_domain_resolver
-		: cfg.route.default_domain_resolver?.server;
-	let directDns = null;
-	let proxyDns = null;
-	const proxyDnsTags = {};
-	if (type(cfg.dns) == 'object' && type(cfg.dns.servers) == 'array') {
-		for (let s in cfg.dns.servers) {
-			if (type(s) != 'object' || type(s.tag) != 'string' || !length(s.tag))
-				continue;
-			if (type(s.detour) == 'string' && length(s.detour) && !nonProxyTags[s.detour]) {
-				if (!proxyDns) proxyDns = s.tag;
-				proxyDnsTags[s.tag] = true;
-			} else if (s.type != 'fakeip') {
-				if (!directDns || s.tag == defRes) directDns = s.tag;
-			}
-		}
-		if (length(directDomains) || length(proxyDomains)) {
-			const dnsAdded = [];
-			if (length(directDomains) && directDns)
-				push(dnsAdded, { domain_suffix: directDomains, action: 'route', server: directDns });
-			if (length(proxyDomains) && proxyDns)
-				push(dnsAdded, { domain_suffix: proxyDomains, action: 'route', server: proxyDns });
-			if (length(dnsAdded)) {
-				if (type(cfg.dns.rules) == 'array') {
-					for (let r in cfg.dns.rules)
-						push(dnsAdded, r);
-				}
-				cfg.dns.rules = dnsAdded;
-			}
-		}
 	}
 
 	if (ipv6Support)
@@ -835,6 +726,17 @@ function injectDomains(cfg, uci, ipv6Support) {
 			cfg.dns.strategy = 'ipv4_only';
 		return;
 	}
+
+	const proxyDnsTags = {};
+	if (type(cfg.dns.servers) == 'array') {
+		for (let s in cfg.dns.servers) {
+			if (type(s) != 'object' || type(s.tag) != 'string' || !length(s.tag))
+				continue;
+			if (type(s.detour) == 'string' && length(s.detour) && !nonProxyTags[s.detour])
+				proxyDnsTags[s.tag] = true;
+		}
+	}
+
 	const aaaaEmpty = { query_type: [ 'AAAA' ], action: 'predefined', rcode: 'NOERROR' };
 	const nextDns = [];
 	let insertedGlobal = false;
@@ -845,10 +747,6 @@ function injectDomains(cfg, uci, ipv6Support) {
 		}
 		const act = r.action || 'route';
 		const isProxyRoute = (act == 'route' && type(r.server) == 'string' && proxyDnsTags[r.server]);
-		if (!insertedGlobal && isProxyRoute && type(r.domain_suffix) == 'array' && length(r.domain_suffix)) {
-			push(nextDns, { domain_suffix: r.domain_suffix, query_type: [ 'AAAA' ], action: 'predefined', rcode: 'NOERROR' }, r);
-			continue;
-		}
 		if (!insertedGlobal && (act == 'evaluate' || r.match_response || isProxyRoute)) {
 			push(nextDns, aaaaEmpty);
 			insertedGlobal = true;
@@ -1015,19 +913,18 @@ function cmdPrepare(src, dst, opts) {
 		});
 	}
 
-	injectDomains(cfg, uci, ipv6Support);
+	injectRuntimeRules(cfg, uci, ipv6Support);
 
 	const serialized = sprintf('%.2J\n', cfg);
 	if (fs.writefile(dst, serialized) != length(serialized))
 		fail('Could not write runtime configuration.');
 }
 
-function emitAclDispatch(lines, aclMode, acl, gcl, targetChain, directMarkExpr) {
-	const retDirect = directMarkExpr ? (directMarkExpr + ' return') : 'return';
+function emitAclDispatch(lines, aclMode, acl, gcl, targetChain) {
 	if (aclMode == 'bypass') {
-		if (length(acl.macs)) push(lines, '\t\tether saddr @acl_mac ' + retDirect);
-		if (length(acl.ip4s)) push(lines, '\t\tip saddr @acl_ip4 ' + retDirect);
-		if (length(acl.ip6s)) push(lines, '\t\tip6 saddr @acl_ip6 ' + retDirect);
+		if (length(acl.macs)) push(lines, '\t\tether saddr @acl_mac return');
+		if (length(acl.ip4s)) push(lines, '\t\tip saddr @acl_ip4 return');
+		if (length(acl.ip6s)) push(lines, '\t\tip6 saddr @acl_ip6 return');
 		push(lines, '\t\tgoto ' + targetChain);
 	} else if (aclMode == 'proxy') {
 		if (length(acl.macs)) push(lines, '\t\tether saddr @acl_mac goto ' + targetChain);
@@ -1036,7 +933,6 @@ function emitAclDispatch(lines, aclMode, acl, gcl, targetChain, directMarkExpr) 
 		if (length(gcl.macs)) push(lines, '\t\tether saddr @global_mac goto ' + targetChain);
 		if (length(gcl.ip4s)) push(lines, '\t\tip saddr @global_ip4 goto ' + targetChain);
 		if (length(gcl.ip6s)) push(lines, '\t\tip6 saddr @global_ip6 goto ' + targetChain);
-		if (directMarkExpr) push(lines, '\t\t' + directMarkExpr);
 	} else {
 		push(lines, '\t\tgoto ' + targetChain);
 	}
@@ -1049,10 +945,6 @@ function cmdFirewall(src, dst) {
 	const tunDev = getenv('TUN_DEVICE') || 'singgate0';
 	const tunMark = getenv('TUN_MARK') || '0x10000000';
 	const coreMark = getenv('CORE_MARK') || '0x08000000';
-	const ctDirectMark = getenv('CT_DIRECT_MARK') || '0x20000000';
-	const ctProxyMark = getenv('CT_PROXY_MARK') || '0x40000000';
-	const ctDirectSet = 'ct mark set ct mark | ' + ctDirectMark;
-	const ctProxySet = 'ct mark set ct mark | ' + ctProxyMark;
 
 	// Ports (single ports or start-end ranges)
 	const rawPorts = uci.get('singgate', 'config', 'ports') || trim(fs.readfile(DEFAULT_PORTS_FILE) || '');
@@ -1094,12 +986,8 @@ function cmdFirewall(src, dst) {
 	} else if ((info.proxyMode == 'tproxy' && info.tproxyIpv6 == 1) || (info.proxyMode == 'tun' && info.tunIpv6 == 1)) {
 		ipv6Enable = 1;
 	} else {
-		ipv6Bypass = 'meta nfproto ipv6 ' + ctDirectSet + ' return';
+		ipv6Bypass = 'meta nfproto ipv6 return';
 	}
-
-	const lists = loadRuleLists();
-	const hasDirectDom = length(lists.direct.domains) > 0;
-	const hasProxyDom = length(lists.proxy.domains) > 0;
 
 	const rawDnsmasqPort = uci.get_first('dhcp', 'dnsmasq', 'port');
 	const dnsmasqPort = (rawDnsmasqPort == null || rawDnsmasqPort == '') ? 53 : (match(rawDnsmasqPort, /^[0-9]+$/) ? int(rawDnsmasqPort) : 0);
@@ -1110,24 +998,18 @@ function cmdFirewall(src, dst) {
 		if (ipv6Bypass)
 			push(target, '\t\t' + ipv6Bypass);
 		push(target,
-			'\t\tfib daddr type { local, broadcast, multicast, anycast } ' + ctDirectSet + ' return',
-			'\t\tip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } ' + ctDirectSet + ' return',
-			'\t\tip6 daddr { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 } ' + ctDirectSet + ' return'
+			'\t\tfib daddr type { local, broadcast, multicast, anycast } return',
+			'\t\tip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } return',
+			'\t\tip6 daddr { ::/128, ::1, 2001::/32, fc00::/7, fe80::/10, ff00::/8 } return'
 		);
 		if (isLan) {
 			if (length(gcl.macs)) push(target, '\t\tether saddr @global_mac goto ' + doChain);
 			if (length(gcl.ip4s)) push(target, '\t\tip saddr @global_ip4 goto ' + doChain);
 			if (length(gcl.ip6s)) push(target, '\t\tip6 saddr @global_ip6 goto ' + doChain);
 		}
-		if (length(lists.direct.ip4)) push(target, '\t\tip daddr @force_direct4 ' + ctDirectSet + ' return');
-		if (length(lists.direct.ip6)) push(target, '\t\tip6 daddr @force_direct6 ' + ctDirectSet + ' return');
-		if (hasDirectDom) push(target, '\t\tip daddr @force_direct_dyn4 ' + ctDirectSet + ' return', '\t\tip6 daddr @force_direct_dyn6 ' + ctDirectSet + ' return');
-		if (length(lists.proxy.ip4)) push(target, '\t\tip daddr @force_proxy4 goto ' + doChain);
-		if (length(lists.proxy.ip6)) push(target, '\t\tip6 daddr @force_proxy6 goto ' + doChain);
-		if (hasProxyDom) push(target, '\t\tip daddr @force_proxy_dyn4 goto ' + doChain, '\t\tip6 daddr @force_proxy_dyn6 goto ' + doChain);
 		push(target,
-			'\t\tip daddr @cn4 ' + ctDirectSet + ' return',
-			'\t\tip6 daddr @cn6 ' + ctDirectSet + ' return',
+			'\t\tip daddr @cn4 return',
+			'\t\tip6 daddr @cn6 return',
 			'\t\tgoto ' + doChain,
 			'\t}',
 			'\tchain ' + doChain + ' {'
@@ -1136,7 +1018,7 @@ function cmdFirewall(src, dst) {
 			push(target, '\t\t' + ipv6Reject);
 		if (quicReject)
 			push(target, '\t\tudp dport { 80, 443 } reject');
-		push(target, '\t\t' + ctProxySet, '\t\t' + terminal, '\t}');
+		push(target, '\t\t' + terminal, '\t}');
 	};
 
 	const lines = [
@@ -1151,12 +1033,6 @@ function cmdFirewall(src, dst) {
 	};
 	const v4Def = 'type ipv4_addr; flags interval; auto-merge';
 	const v6Def = 'type ipv6_addr; flags interval; auto-merge';
-	addSet('force_direct4', v4Def, lists.direct.ip4);
-	addSet('force_direct6', v6Def, lists.direct.ip6);
-	if (hasDirectDom) push(lines, '\tset force_direct_dyn4 { type ipv4_addr; flags timeout; timeout 6h; }', '\tset force_direct_dyn6 { type ipv6_addr; flags timeout; timeout 6h; }');
-	addSet('force_proxy4', v4Def, lists.proxy.ip4);
-	addSet('force_proxy6', v6Def, lists.proxy.ip6);
-	if (hasProxyDom) push(lines, '\tset force_proxy_dyn4 { type ipv4_addr; flags timeout; timeout 6h; }', '\tset force_proxy_dyn6 { type ipv6_addr; flags timeout; timeout 6h; }');
 	addSet('acl_mac', 'type ether_addr', acl.macs);
 	addSet('acl_ip4', v4Def, acl.ip4s);
 	addSet('acl_ip6', v6Def, acl.ip6s);
@@ -1186,14 +1062,13 @@ function cmdFirewall(src, dst) {
 
 	push(lines,
 		'\tchain lan_proxy {',
-		'\t\tudp dport { 67, 68, 546, 547 } ' + ctDirectSet + ' return'
+		'\t\tudp dport { 67, 68, 546, 547 } return'
 	);
 	if (length(gcl.macs)) push(lines, '\t\tether saddr @global_mac goto bypass');
 	if (length(gcl.ip4s)) push(lines, '\t\tip saddr @global_ip4 goto bypass');
 	if (length(gcl.ip6s)) push(lines, '\t\tip6 saddr @global_ip6 goto bypass');
 	push(lines,
 		'\t\tth dport @ports goto bypass',
-		'\t\t' + ctDirectSet,
 		'\t}',
 		'\tchain prerouting {',
 		'\t\ttype filter hook prerouting priority -90; policy accept;'
@@ -1204,18 +1079,9 @@ function cmdFirewall(src, dst) {
 		'\t\tct status dnat return',
 		'\t\tiifname != { ' + lanDevExpr + ' } return',
 		'\t\tmeta l4proto != { tcp, udp } return',
-		'\t\tct direction reply return',
-		'\t\tct mark & ' + ctDirectMark + ' != 0 return'
+		'\t\tct direction reply return'
 	);
-	if (ipv6Reject)
-		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 ' + ipv6Reject);
-	if (quicReject)
-		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 udp dport { 80, 443 } reject');
-	if (info.proxyMode == 'tproxy')
-		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 goto tproxy_do');
-	else
-		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 meta mark set meta mark | ' + tunMark + ' return');
-	emitAclDispatch(lines, aclMode, acl, gcl, 'lan_proxy', ctDirectSet);
+	emitAclDispatch(lines, aclMode, acl, gcl, 'lan_proxy');
 	push(lines, '\t}');
 
 	if (info.dnsPort >= 1 && dnsmasqPort >= 1 && dnsmasqPort <= 65535) {
@@ -1231,7 +1097,7 @@ function cmdFirewall(src, dst) {
 			'\t\tmeta l4proto != { tcp, udp } return',
 			'\t\tth dport != 53 return'
 		);
-		emitAclDispatch(lines, aclMode, acl, gcl, 'dns_hijack_do', null);
+		emitAclDispatch(lines, aclMode, acl, gcl, 'dns_hijack_do');
 		push(lines, '\t}');
 	}
 
@@ -1242,17 +1108,8 @@ function cmdFirewall(src, dst) {
 		'\t\tmeta mark & ' + coreMark + ' != 0 return',
 		'\t\tmeta l4proto != { tcp, udp } return',
 		'\t\tct direction reply return',
-		'\t\tct mark & ' + ctDirectMark + ' != 0 return'
-	);
-	if (ipv6Reject)
-		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 ' + ipv6Reject);
-	if (quicReject)
-		push(lines, '\t\tct mark & ' + ctProxyMark + ' != 0 udp dport { 80, 443 } reject');
-	push(lines,
-		'\t\tct mark & ' + ctProxyMark + ' != 0 meta mark set meta mark | ' + tunMark + ' return',
-		'\t\tudp dport { 67, 123, 547 } ' + ctDirectSet + ' return',
+		'\t\tudp dport { 67, 123, 547 } return',
 		'\t\tth dport @ports goto ' + outChain,
-		'\t\t' + ctDirectSet,
 		'\t}',
 		'}'
 	);
@@ -1341,9 +1198,5 @@ if (cmd == 'prepare') {
 	cmdFirewall(ARGV[1], ARGV[2]);
 else if (cmd == 'build-cn-nft' && length(ARGV) == 3)
 	cmdBuildCnNft(ARGV[1], ARGV[2]);
-else if (cmd == 'dnsmasq-domains' && length(ARGV) == 1)
-	cmdDnsmasqDomains();
-else if (cmd == 'validate-domains' && length(ARGV) == 3)
-	cmdValidateDomains(ARGV[1], ARGV[2]);
 else
-	fail('Usage: config-helper.uc <prepare [--skeleton] [--override file] src dst | firewall src dst | build-cn-nft src dst | dnsmasq-domains | validate-domains direct proxy>');
+	fail('Usage: config-helper.uc <prepare [--skeleton] [--override file] src dst | firewall src dst | build-cn-nft src dst>');

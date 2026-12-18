@@ -18,7 +18,7 @@ Instead of bloated multi-node `selector`/`urltest` policy generators, SingGate c
 
 - **Skeleton JSON/JSONC & Non-Intrusive Runtime Assembly (`Configuration editor`)**
   - Keeps `/etc/singgate/config.json` (including comments) strictly for your DNS, routing, `rule_set`, and `http_clients` skeleton (`dns-in` + `direct-out`), rejecting proxy outbounds/endpoints, `tproxy`/`tun` inbounds, `clash_api`/`api` services, `route.default_mark`, `experimental.cache_file`, and top-level `"log"` inside the skeleton JSON, and validating with `sing-box check` (`--skeleton`) before saving.
-  - At runtime, `config-helper.uc` compiles the selected node as `main-out` and dynamically injects `tproxy-in` or `tun-in` (`singgate0`, `auto_route: false`, `auto_redirect: false`), `log` (`level`, `timestamp: true`, `output`), `route.default_mark`, `experimental.cache_file`, custom domain rules, and the `api` service into `/var/run/singgate/singgate.json`.
+  - At runtime, `config-helper.uc` compiles the selected node as `main-out` and dynamically injects `tproxy-in` or `tun-in` (`singgate0`, `auto_route: false`, `auto_redirect: false`), `log` (`level`, `timestamp: true`, `output`), `route.default_mark`, `experimental.cache_file`, global proxy client rules, and the `api` service into `/var/run/singgate/singgate.json`.
 
 - **Dedicated nftables Transparent Proxy & One-Click TProxy / TUN Switching**
   - Switch between **TProxy** (default, TCP + UDP on port `7894`) and **TUN** (`singgate0`, MTU `9000`) directly in **Proxy settings**.
@@ -27,8 +27,8 @@ Instead of bloated multi-node `selector`/`urltest` policy generators, SingGate c
   - **Selective Port Interception**: Only intercepts common ports by default (`53, 80, 443, 853, 3478, 3479, 5222, 5349, 8443, 19302, 19305`) while bypassing bulk traffic.
   - **Smart Local & Forwarded Traffic Bypass**: Automatically bypasses private/reserved addresses and inbound port forwards (DNAT). Intercepts router-originated traffic using the same port list while exempting DHCPv4/DHCPv6 and NTP (UDP 123), and allowing bypass via packet mark `0x08000000`.
 
-- **LAN Access Control (ACL) & Domain Rules**
-  - Supports selecting specific LAN/VLAN **Listen interfaces**, three ACL modes (**All LAN devices**, **Bypass listed devices**, and **Proxy listed devices only** by MAC, IPv4, IPv6, or CIDR), **Global proxy clients** (full-port TCP/UDP proxy bypassing mainland lists), and **Direct / Proxy domain rules** (`/etc/singgate/direct.txt`, `/etc/singgate/proxy.txt`, with optional `dnsmasq-full` `nftset` force-proxy support).
+- **LAN Access Control (ACL)**
+  - Supports selecting specific LAN/VLAN **Listen interfaces**, three ACL modes (**All LAN devices**, **Bypass listed devices**, and **Proxy listed devices only** by MAC, IPv4, IPv6, or CIDR), and **Global proxy clients** (full-port TCP/UDP proxy bypassing mainland lists).
 
 - **Integrated Official sing-box Dashboard & Live Log Level Control**
   - One-click toggle in **Proxy settings** for sing-box's native gRPC-Web `api` service and the official [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard) (`/dashboard/`), with customizable port, secret, and automatic proxy-detoured downloads.
@@ -51,7 +51,7 @@ Instead of bloated multi-node `selector`/`urltest` policy generators, SingGate c
 
 ## Requirements & Build
 
-- OpenWrt / ImmortalWrt with `firewall4` (`nftables`), recommended OpenWrt 25.12+ (optional `dnsmasq-full` for `nftset` force-proxy of mainland-IP domains).
+- OpenWrt / ImmortalWrt with `firewall4` (`nftables`), recommended OpenWrt 25.12+.
 - **`sing-box >= 1.14`** (recommended: the `sing-box` `1.15.0-beta.1` package in this repository) for native `api` service dashboard support and the default `config.default.json` template.
 
 Clone this repository into your OpenWrt source tree / SDK under `package/`:
@@ -98,7 +98,7 @@ make package/singgate/luci-app-singgate/compile V=s
 | Default Panel Port | `9090` (`/ui/`) | `9091` (`/dashboard/`) |
 | Default DNS Inbound Port | `1053` | `1054` (auto-detected from `dns-in`) |
 
-- **Config files** (preserved across `sysupgrade`): `/etc/config/singgate`, `/etc/singgate/config.json`, `/etc/singgate/direct.txt`, `/etc/singgate/proxy.txt`
+- **Config files** (preserved across `sysupgrade`): `/etc/config/singgate`, `/etc/singgate/config.json`
 - **Mainland China IP cache**: `/etc/singgate/cn.nft` (bundled snapshot at `/usr/share/singgate/cn.nft`)
 - **Runtime logs**: `/var/log/singgate/singgate.log`, `/var/log/singgate/sing-box.log`
 

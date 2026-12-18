@@ -3,7 +3,7 @@
     "description": "Manage the SingGate service and its JSON configuration",
     "read": {
       "ubus": {
-        "singgate": [ "status", "version", "read_config", "read_domains", "connection_check" ],
+        "singgate": [ "status", "version", "read_config", "connection_check" ],
         "luci-rpc": [ "getHostHints", "getNetworkDevices" ],
         "network.interface": [ "dump" ]
       },
@@ -11,7 +11,7 @@
     },
     "write": {
       "ubus": {
-        "singgate": [ "service_action", "check_config", "save_config", "check_nodes", "set_log_level", "save_domains", "update_cn" ]
+        "singgate": [ "service_action", "check_config", "save_config", "check_nodes", "set_log_level", "update_cn" ]
       },
       "uci": [ "singgate" ]
     }

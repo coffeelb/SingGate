@@ -10,8 +10,6 @@ const helper = '/usr/share/singgate/config-helper.uc';
 const init = '/etc/init.d/singgate';
 const directory = '/etc/singgate';
 const config = directory + '/config.json';
-const directList = directory + '/direct.txt';
-const proxyList = directory + '/proxy.txt';
 const cnCache = directory + '/cn.nft';
 const cnBundled = '/usr/share/singgate/cn.nft';
 const template = '/usr/share/singgate/config.default.json';
@@ -124,7 +122,7 @@ function readConfig(request) {
 	return { ok: true, content, saved };
 }
 
-function mkStaging(pattern, files, unlock) {
+function mkStaging(pattern, files) {
 	const p = fs.popen('/bin/mktemp -d ' + pattern);
 	const dir = p ? trim(p.read('line') ?? '') : '';
 	if (!p || p.close() != 0 || !length(dir))
@@ -134,7 +132,7 @@ function mkStaging(pattern, files, unlock) {
 		cleanup: result => {
 			for (let f in files) fs.unlink(dir + '/' + f);
 			fs.rmdir(dir);
-			if (unlock) saving = false;
+			saving = false;
 			return result;
 		}
 	};
@@ -154,7 +152,7 @@ function validateInput(request, save) {
 	if (!fs.stat(directory) && !fs.mkdir(directory, 0o700) && !fs.stat(directory))
 		return failure('Could not create the configuration directory.');
 
-	const st = mkStaging('/etc/singgate/.stage.XXXXXX', [ 'runtime.json', 'config.json' ], true);
+	const st = mkStaging('/etc/singgate/.stage.XXXXXX', [ 'runtime.json', 'config.json' ]);
 	if (!st)
 		return failure('Could not create a temporary directory.');
 
@@ -200,7 +198,7 @@ function checkNodes(request) {
 	if (!fs.stat(source)?.size)
 		return failure('Could not read the configuration file.');
 
-	const st = mkStaging('/tmp/.singgate-check.XXXXXX', [ 'runtime.json', 'override.json' ], true);
+	const st = mkStaging('/tmp/.singgate-check.XXXXXX', [ 'runtime.json', 'override.json' ]);
 	if (!st)
 		return failure('Could not create a temporary directory.');
 
@@ -290,65 +288,6 @@ function serviceAction(request) {
 	}) ?? failure('Service action failed.');
 }
 
-function hasDnsmasqNftset() {
-	const bin = fs.access('/usr/sbin/dnsmasq', 'x') ? '/usr/sbin/dnsmasq' : 'dnsmasq';
-	const p = fs.popen(bin + ' -v 2>/dev/null');
-	if (!p)
-		return false;
-	const out = p.read('all') ?? '';
-	p.close();
-	return match(out, /(^|[ \t\r\n])nftset([ \t\r\n]|$)/) != null;
-}
-
-function readDomains() {
-	const direct = fs.readfile(directList, maxSize + 1) ?? '';
-	const proxy = fs.readfile(proxyList, maxSize + 1) ?? '';
-	if (length(direct) > maxSize || length(proxy) > maxSize)
-		return failure('The domain list exceeds the 48 KiB web editor limit.');
-
-	return { ok: true, direct, proxy, nftset: hasDnsmasqNftset() };
-}
-
-function saveDomains(request) {
-	const direct = request.args.direct;
-	const proxy = request.args.proxy;
-	if (type(direct) != 'string' || type(proxy) != 'string' ||
-	    index(direct, chr(0)) >= 0 || index(proxy, chr(0)) >= 0)
-		return failure('Enter valid domain text.');
-	if (length(direct) > maxSize || length(proxy) > maxSize)
-		return failure('The domain list exceeds the 48 KiB web editor limit.');
-	if (!fs.stat(directory) && !fs.mkdir(directory, 0o700) && !fs.stat(directory))
-		return failure('Could not create the configuration directory.');
-
-	const norm = s => {
-		s = replace(s, /\r\n/g, '\n');
-		return (length(s) && substr(s, -1) != '\n') ? s + '\n' : s;
-	};
-	const dText = norm(direct);
-	const pText = norm(proxy);
-
-	const st = mkStaging('/etc/singgate/.dom.XXXXXX', [ 'direct.txt', 'proxy.txt' ], false);
-	if (!st)
-		return failure('Could not create a temporary directory.');
-
-	const tmpDirect = st.dir + '/direct.txt';
-	const tmpProxy = st.dir + '/proxy.txt';
-	if (fs.writefile(tmpDirect, dText) != length(dText) || !fs.chmod(tmpDirect, 0o600) ||
-	    fs.writefile(tmpProxy, pText) != length(pText) || !fs.chmod(tmpProxy, 0o600))
-		return st.cleanup(failure('Could not save domain rules.'));
-
-	const deferred = exec('/usr/bin/ucode', [ helper, 'validate-domains', tmpDirect, tmpProxy ], res => {
-		if (!res)
-			return request.reply(st.cleanup(failure('Could not validate domain rules.')));
-		if (res.code != 0)
-			return request.reply(st.cleanup(formatValidationError(res)));
-		if (!fs.rename(tmpDirect, directList) || !fs.rename(tmpProxy, proxyList))
-			return request.reply(st.cleanup(failure('Could not save domain rules.')));
-		request.reply(st.cleanup({ ok: true }));
-	});
-	return deferred ?? st.cleanup(failure('Could not validate domain rules.'));
-}
-
 return {
 	singgate: {
 		status: { call: status },
@@ -360,8 +299,6 @@ return {
 		save_config: { args: { content: '' }, call: request => validateInput(request, true) },
 		check_nodes: { args: { payload: '' }, call: checkNodes },
 		set_log_level: { args: { level: '' }, call: setLogLevel },
-		read_domains: { call: readDomains },
-		save_domains: { args: { direct: '', proxy: '' }, call: saveDomains },
 		service_action: { args: { action: '' }, call: serviceAction }
 	}
 };

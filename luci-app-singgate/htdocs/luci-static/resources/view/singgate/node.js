@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 'use strict';
-'require dom';
 'require form';
 'require rpc';
 'require uci';
@@ -15,20 +14,6 @@ const checkNodes = rpc.declare({
 	params: [ 'payload' ],
 	reject: true
 });
-
-const NODE_CSS = `
-.singgate-node-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 0 10px; }
-.singgate-node-meta { font-size: 12px; color: #6b7280; }
-.singgate-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-.singgate-pill.active { color: #15803d; background: rgba(22, 163, 74, .14); }
-.singgate-pill.muted { color: #6b7280; background: rgba(107, 114, 128, .12); }
-.singgate-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
-.singgate-dot.success { background: #16a34a; }
-.singgate-dot.muted { background: #9ca3af; }
-html[data-darkmode="true"] .singgate-node-meta { color: #9ca3af; }
-html[data-darkmode="true"] .singgate-pill.active { color: #4ade80; background: rgba(74, 222, 128, .18); }
-html[data-darkmode="true"] .singgate-pill.muted { color: #9ca3af; background: rgba(156, 163, 175, .16); }
-`;
 
 const PROTO_LABELS = {
 	hysteria2: 'Hysteria2',
@@ -340,32 +325,6 @@ return view.extend({
 	render() {
 		const m = new form.Map('singgate');
 		const getActiveId = () => uci.get('singgate', 'config', 'active_node') || 'disabled';
-		const summaryEl = E('div', { 'class': 'singgate-node-summary' });
-
-		const refreshActiveUI = () => {
-			const total = uci.sections('singgate', 'node').length;
-			const activeId = getActiveId();
-			const activeSec = (activeId && activeId !== 'disabled') ? uci.get('singgate', activeId) : null;
-			if (activeSec && activeSec['.type'] === 'node') {
-				const proto = PROTO_LABELS[(activeSec.type || '').toLowerCase()] || activeSec.type || '';
-				const meta = [ proto, _('Total %d node(s)').format(total) ].filter(Boolean).join(' · ');
-				dom.content(summaryEl, [
-					E('span', { 'class': 'singgate-pill active' }, [
-						E('span', { 'class': 'singgate-dot success' }),
-						_('Current: %s').format(activeSec.label || activeId)
-					]),
-					E('span', { 'class': 'singgate-node-meta' }, meta)
-				]);
-			} else {
-				dom.content(summaryEl, [
-					E('span', { 'class': 'singgate-pill muted' }, [
-						E('span', { 'class': 'singgate-dot muted' }),
-						_('Disabled')
-					]),
-					E('span', { 'class': 'singgate-node-meta' }, '%s · %s'.format(_('No active node'), _('Total %d node(s)').format(total)))
-				]);
-			}
-		};
 
 		const importBtn = E('button', {
 			'type': 'button',
@@ -422,7 +381,7 @@ return view.extend({
 			}
 		}, _('Import share links'));
 
-		const s = m.section(form.GridSection, 'node', _('Node management'));
+		const s = m.section(form.GridSection, 'node', _('Node editor'));
 		s.anonymous = true;
 		s.addremove = true;
 		s.sortable = true;
@@ -436,13 +395,8 @@ return view.extend({
 		const origRenderContents = s.renderContents;
 		s.renderContents = function(cfgsections, nodes) {
 			const sectionEl = origRenderContents.call(this, cfgsections, nodes);
-			if (!sectionEl.querySelector('.singgate-node-style'))
-				sectionEl.insertBefore(E('style', { 'class': 'singgate-node-style' }, [ NODE_CSS ]), sectionEl.firstChild);
-			const tableEl = sectionEl.querySelector('.cbi-section-table');
-			tableEl ? sectionEl.insertBefore(summaryEl, tableEl) : sectionEl.appendChild(summaryEl);
 			importBtn.disabled = !!this.map?.readonly;
 			sectionEl.querySelector('.cbi-section-create')?.append(' ', importBtn);
-			refreshActiveUI();
 			return sectionEl;
 		};
 
@@ -452,10 +406,7 @@ return view.extend({
 			const wasActive = prevActive === section_id;
 			if (wasActive)
 				uci.set('singgate', 'config', 'active_node', 'disabled');
-			return Promise.resolve(origRemove.call(this, section_id, ev)).then(res => {
-				refreshActiveUI();
-				return res;
-			}, err => {
+			return Promise.resolve(origRemove.call(this, section_id, ev)).catch(err => {
 				if (wasActive)
 					uci.set('singgate', 'config', 'active_node', prevActive);
 				throw err;
@@ -574,9 +525,13 @@ return view.extend({
 		o.validate = (section_id, value) => {
 			const text = (value || '').trim();
 			if (!text) return true;
-			return /^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$/.test(text) && /[1-9]/.test(text)
-				? true
-				: _('Invalid duration format (e.g. 30s, 1m30s).');
+			if (!/^([0-9]+(\.[0-9]+)?(ms|s|m|h|d))+$/.test(text))
+				return _('Invalid duration format (e.g. 30s, 1m30s).');
+			const units = { ms: 0.001, s: 1, m: 60, h: 3600, d: 86400 };
+			let sec = 0;
+			for (const m of text.matchAll(/([0-9]+(?:\.[0-9]+)?)(ms|s|m|h|d)/g))
+				sec += parseFloat(m[1]) * units[m[2]];
+			return sec >= 5 ? true : _('Hop interval must be at least 5s.');
 		};
 		addOpt(form.ListValue, 'obfs_type', _('Obfuscation'), null, {
 			modalonly: true, default: '', values: [[ '', _('None') ], [ 'salamander', 'Salamander' ]],

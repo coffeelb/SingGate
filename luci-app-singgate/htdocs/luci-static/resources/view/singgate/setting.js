@@ -19,9 +19,6 @@ const getHostHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', e
 const getNetworkDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
 const dumpInterfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { interface: [] } });
 const updateCn = rpc.declare({ object: 'singgate', method: 'update_cn', reject: true });
-const readDomains = rpc.declare({ object: 'singgate', method: 'read_domains', reject: true });
-const saveDomains = rpc.declare({ object: 'singgate', method: 'save_domains', params: [ 'direct', 'proxy' ], reject: true });
-const serviceAction = rpc.declare({ object: 'singgate', method: 'service_action', params: [ 'action' ], reject: true });
 const checkNodes = rpc.declare({ object: 'singgate', method: 'check_nodes', params: [ 'payload' ], reject: true });
 
 const STATUS_CSS = `
@@ -95,41 +92,6 @@ function parseIp6Cidr(s) {
 	return (pref != null ? addr + '/' + pref : addr + '/128').toLowerCase();
 }
 
-function parseDomainList(text) {
-	const map = new Map();
-	const lines = String(text || '').split(/\r?\n/);
-	for (let i = 0; i < lines.length; i++) {
-		const body = lines[i].replace(/[ \t]*#.*$/, '');
-		const clean = body.trim();
-		if (!clean)
-			continue;
-		if (clean !== body)
-			return { error: _('Invalid entry at line %d: %s').format(i + 1, body) };
-		const v4 = parseIp4Cidr(clean);
-		if (v4) {
-			if (!map.has('4:' + v4)) map.set('4:' + v4, i + 1);
-			continue;
-		}
-		const v6 = parseIp6Cidr(clean);
-		if (v6) {
-			if (!map.has('6:' + v6)) map.set('6:' + v6, i + 1);
-			continue;
-		}
-		if (/^([0-9]+\.){3}[0-9]+(\/[0-9]+)?$/.test(clean) || clean.includes(':'))
-			return { error: _('Invalid entry at line %d: %s').format(i + 1, clean) };
-
-		const d = clean.toLowerCase().replace(/^(\*\.|\.)+/, '').replace(/\.+$/, '');
-		const labels = d.split('.');
-		if (!d || d.length > 253 || labels.length < 2 ||
-		    !/^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/.test(labels[labels.length - 1]) ||
-		    !labels.every(l => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l)))
-			return { error: _('Invalid entry at line %d: %s').format(i + 1, clean) };
-		if (!map.has('d:' + d))
-			map.set('d:' + d, i + 1);
-	}
-	return { map };
-}
-
 function filterRouterHosts(hosts, devices) {
 	const local = new Set();
 	for (const d of Object.values(devices || {})) {
@@ -154,12 +116,11 @@ return view.extend({
 			uci.load('singgate'),
 			L.resolveDefault(getHostHints(), {}),
 			L.resolveDefault(getNetworkDevices(), {}),
-			L.resolveDefault(dumpInterfaces(), []),
-			L.resolveDefault(readDomains(), null)
+			L.resolveDefault(dumpInterfaces(), [])
 		]);
 	},
 
-	render([ statusRes, verRes, , rawHosts, devices, ifaces, domainsRes ]) {
+	render([ statusRes, verRes, , rawHosts, devices, ifaces ]) {
 		const hosts = filterRouterHosts(rawHosts, devices);
 		const barStateEl = E('div', { 'class': 'v' }, '—');
 		const barPanelEl = E('div', { 'class': 'v' }, '—');
@@ -263,7 +224,6 @@ return view.extend({
 		const s = m.section(form.NamedSection, 'config', 'singgate');
 		s.tab('general', _('Basic settings'));
 		s.tab('access', _('Access control'));
-		s.tab('domains', _('Domain rules'));
 
 		let o;
 		o = s.taboption('general', form.ListValue, 'active_node', _('Active node'),
@@ -394,70 +354,6 @@ return view.extend({
 		o.optional = true;
 		o.placeholder = _('-- add MAC or IP --');
 
-		const domainsLoaded = !!domainsRes?.ok;
-		const domainFiles = {
-			direct: domainsLoaded ? domainsRes.direct : '',
-			proxy: domainsLoaded ? domainsRes.proxy : ''
-		};
-		const domainLoadErr = domainsLoaded ? '' : rpcError(domainsRes, _('Unable to load domain rules.'));
-		const normDomainText = s => {
-			s = String(s || '').replace(/\r\n/g, '\n');
-			return (s && !s.endsWith('\n')) ? s + '\n' : s;
-		};
-		let nextDirect = domainFiles.direct;
-		let nextProxy = domainFiles.proxy;
-		let domainsSaved = false;
-
-		const validateDomains = (otherId, otherLabel) => function(section_id, value) {
-			if (!section_id || !domainsLoaded)
-				return true;
-			const parsed = parseDomainList(value);
-			if (parsed.error)
-				return parsed.error;
-			const other = parseDomainList(this.section.formvalue(section_id, otherId));
-			if (!other.error) {
-				for (const [ key, lineNo ] of parsed.map) {
-					if (other.map.has(key))
-						return _('Conflict with %s at line %d: %s').format(otherLabel, lineNo, key.slice(2));
-				}
-			}
-			return true;
-		};
-
-		const addDomainOption = (name, title, desc, otherId, otherLabel, key) => {
-			const fullDesc = domainLoadErr ? '%s %s'.format(desc, domainLoadErr) : desc;
-			const opt = s.taboption('domains', form.TextValue, name, title, fullDesc);
-			opt.rows = 10;
-			opt.monospace = true;
-			opt.optional = true;
-			opt.rmempty = false;
-			opt.readonly = !domainsLoaded;
-			opt.cfgvalue = () => domainFiles[key];
-			opt.validate = validateDomains(otherId, otherLabel);
-			opt.write = (section_id, value) => {
-				if (!domainsLoaded)
-					return;
-				const val = value || '';
-				if (key === 'direct') nextDirect = val;
-				else nextProxy = val;
-			};
-			opt.remove = (section_id) => opt.write(section_id, '');
-		};
-
-		addDomainOption('_direct_domains', _('Direct domains'),
-			_('Matched by domain suffix (includes subdomains) or IP/CIDR and forced direct before proxy rules. Saved to /etc/singgate/direct.txt; one entry per line, # comments supported.'),
-			'_proxy_domains', _('Proxy domains'), 'direct');
-
-		const proxyDesc = [
-			_('Matched by domain suffix (includes subdomains) or IP/CIDR and forced via proxy before the mainland China list. Saved to /etc/singgate/proxy.txt; one entry per line, # comments supported.')
-		];
-		if (domainsRes?.ok && !domainsRes.nftset)
-			proxyDesc.push(_('Note: lite dnsmasq detected; install dnsmasq-full to force-proxy domains resolving to mainland China IPs.'));
-
-		addDomainOption('_proxy_domains', _('Proxy domains'),
-			proxyDesc.join(' '),
-			'_direct_domains', _('Direct domains'), 'proxy');
-
 		this.handleSave = (ev) => {
 			if (s.formvalue('config', 'acl_mode') === 'bypass') {
 				const arr = (f) => { const v = s.formvalue('config', f); return Array.isArray(v) ? v : v ? [v] : []; };
@@ -467,8 +363,6 @@ return view.extend({
 				if (conflict)
 					return Promise.reject(new Error(_('Conflicts with bypass list: %s').format(conflict)));
 			}
-			nextDirect = domainFiles.direct;
-			nextProxy = domainFiles.proxy;
 			return m.save(async () => {
 				const activeNode = uci.get('singgate', 'config', 'active_node') || 'disabled';
 				if (activeNode && activeNode !== 'disabled') {
@@ -487,43 +381,11 @@ return view.extend({
 					if (!chk?.ok)
 						throw new Error(rpcError(chk, _('Configuration validation failed.')));
 				}
-
-				if (!domainsLoaded)
-					return;
-				const dNorm = normDomainText(nextDirect);
-				const pNorm = normDomainText(nextProxy);
-				if (dNorm === normDomainText(domainFiles.direct) && pNorm === normDomainText(domainFiles.proxy))
-					return;
-				const res = await saveDomains(dNorm, pNorm);
-				if (!res?.ok)
-					throw new Error(rpcError(res, _('Unable to save domain rules.')));
-				domainFiles.direct = dNorm;
-				domainFiles.proxy = pNorm;
-				domainsSaved = true;
 			});
 		};
 
 		this.handleSaveApply = async (ev, mode) => {
-			domainsSaved = false;
 			await this.handleSave(ev);
-			const changes = await uci.changes();
-			if (Object.keys(changes || {}).length) {
-				ui.changes.apply(mode == '0');
-				return;
-			}
-			if (domainsSaved) {
-				const st = await L.resolveDefault(getStatus(), null);
-				const action = (st?.running || st?.pid) ? 'restart'
-					: (st?.enabled && st?.configured) ? 'start' : null;
-				if (action) {
-					const act = await serviceAction(action);
-					if (!act?.ok)
-						throw new Error(rpcError(act, _('Service action failed.')));
-					await syncStatus();
-				}
-				ui.addNotification(null, E('p', _('Configuration changes applied.')), 'info');
-				return;
-			}
 			ui.changes.apply(mode == '0');
 		};
 
