@@ -384,13 +384,14 @@ return view.extend({
 		}, _('Import share links'));
 
 		const s = m.section(form.GridSection, 'node', _('Node editor'));
-		s.anonymous = true;
+		s.anonymous = false;
 		s.addremove = true;
 		s.sortable = true;
 		s.cloneable = true;
 		s.nodescriptions = true;
+		s.sectiontitle = (section_id) => uci.get('singgate', section_id, 'label') || section_id;
 		s.modaltitle = (section_id) => {
-			const lbl = uci.get('singgate', section_id, 'label');
+			const lbl = uci.get('singgate', section_id, 'label') || section_id;
 			return lbl ? _('Edit node: %s').format(lbl) : _('Node configuration');
 		};
 
@@ -437,7 +438,10 @@ return view.extend({
 		};
 
 		let o;
-		addOpt(form.Value, 'label', _('Name'), null, { rmempty: false, placeholder: _('My Node') });
+		o = addOpt(form.Value, 'label', _('Name'), null, {
+			modalonly: true, rmempty: false, placeholder: _('My Node')
+		});
+		o.load = (section_id) => uci.get('singgate', section_id, 'label') || section_id;
 
 		o = addOpt(form.ListValue, 'type', _('Protocol'), null, {
 			rmempty: false, default: 'vless', values: Object.entries(PROTO_LABELS)
