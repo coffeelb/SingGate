@@ -113,13 +113,21 @@ function stripJsonc(text) {
 	return join('', res);
 }
 
+function parseJsonc(text) {
+	try {
+		return json(text);
+	} catch (e) {
+		return json(stripJsonc(text));
+	}
+}
+
 function loadConfig(path) {
 	const raw = fs.readfile(path);
 	if (raw == null)
 		fail('Could not read configuration file: ' + path);
 	let cfg;
 	try {
-		cfg = json(stripJsonc(raw));
+		cfg = parseJsonc(raw);
 	} catch (e) {
 		fail('Invalid JSON configuration: ' + e);
 	}
@@ -437,7 +445,7 @@ function compileNode(node) {
 			fail(label + ': raw outbound JSON is required.');
 		let obj;
 		try {
-			obj = json(stripJsonc(rawText));
+			obj = parseJsonc(rawText);
 		} catch (e) {
 			fail(label + ': invalid raw JSON: ' + e);
 		}
