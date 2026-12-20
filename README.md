@@ -44,7 +44,7 @@ Instead of bloated multi-node `selector`/`urltest` policy generators, SingGate c
 ```text
 .
 ├── luci-app-singgate/   # SingGate LuCI app (depends on luci-base, luci-app-firewall, sing-box, kmod-tun, kmod-nft-tproxy, kmod-nft-socket, firewall4, ca-bundle)
-└── sing-box/            # OpenWrt package for sing-box v1.15.0-beta.1
+└── sing-box/            # OpenWrt package for sing-box v1.15.0-beta.4
 ```
 
 ---
@@ -52,7 +52,7 @@ Instead of bloated multi-node `selector`/`urltest` policy generators, SingGate c
 ## Requirements & Build
 
 - OpenWrt / ImmortalWrt with `firewall4` (`nftables`), recommended OpenWrt 25.12+.
-- **`sing-box >= 1.14`** (recommended: the `sing-box` `1.15.0-beta.1` package in this repository) for native `api` service dashboard support and the default `config.default.json` template.
+- **`sing-box >= 1.14`** (recommended: the `sing-box` `1.15.0-beta.4` package in this repository) for native `api` service dashboard support and the default `config.default.json` template.
 
 Clone this repository into your OpenWrt source tree / SDK under `package/`:
 
