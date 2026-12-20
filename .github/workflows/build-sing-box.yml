@@ -91,6 +91,14 @@ jobs:
       - name: Build sing-box APK
         run: |
           cd "${{ steps.sdk.outputs.dir }}"
+          # OpenWrt 25.12.6 SDK pins feeds/packages to an older commit (Go 1.26.9),
+          # while sing-box 1.15.0 requires Go >= 1.26.11. Track openwrt-25.12 head
+          # for the packages feed to get the latest golang1.26 patch release.
+          if grep -qE '^src-git(-full)?[[:space:]]+packages[[:space:]]+' feeds.conf.default; then
+            sed -i -E 's|^(src-git(-full)?[[:space:]]+packages[[:space:]]+[^[:space:];^]+)[\^;].*$|\1;openwrt-25.12|' feeds.conf.default
+          fi
+          echo "Using packages feed:"
+          grep -E '^src-git(-full)?[[:space:]]+packages[[:space:]]+' feeds.conf.default
           ./scripts/feeds update packages
           ./scripts/feeds install golang
           ln -sfn "${GITHUB_WORKSPACE}/sing-box" package/sing-box
@@ -112,9 +120,13 @@ jobs:
           done
 
           go_ver=$(sed -n 's/^GO_DEFAULT_VERSION:=//p' feeds/packages/lang/golang/golang-values.mk)
-          if [ -n "$go_ver" ] && [ -x "staging_dir/hostpkg/lib/go-${go_ver}/bin/go" ]; then
-            echo "Using cached Go ${go_ver} toolchain from staging_dir/hostpkg"
+          go_patch=$(sed -n 's/^GO_VERSION_PATCH:=//p' "feeds/packages/lang/golang/golang${go_ver}/Makefile")
+          go_full="${go_ver}${go_patch:+.${go_patch}}"
+          cached_go="staging_dir/hostpkg/lib/go-${go_ver}/bin/go"
+          if [ -n "$go_ver" ] && [ -x "$cached_go" ] && "$cached_go" version | grep -Fq "go${go_full} "; then
+            echo "Using cached Go ${go_full} toolchain from staging_dir/hostpkg"
           else
+            echo "Building Go ${go_full} toolchain..."
             make package/feeds/packages/golang/host/compile -j"$(nproc)" V=s
           fi
 
