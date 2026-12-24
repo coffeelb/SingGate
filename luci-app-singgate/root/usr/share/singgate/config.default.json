@@ -4,9 +4,8 @@
       {
         "tag": "main-dns",
         "detour": "main-out",
-        "type": "https",
-        "server": "8.8.8.8",
-        "path": "/dns-query"
+        "type": "udp",
+        "server": "8.8.8.8"
       },
       {
         "tag": "china-dns",
@@ -52,9 +51,10 @@
         "action": "respond"
       }
     ],
+    "cache_capacity": 4096,
     "optimistic": {
       "enabled": true,
-      "timeout": "1h"
+      "timeout": "1d"
     },
     "reverse_mapping": true,
     "final": "main-dns"
@@ -80,17 +80,18 @@
         "action": "hijack-dns"
       },
       {
+        "ip_is_private": true,
+        "action": "route",
+        "outbound": "direct-out"
+      },
+      {
         "action": "sniff",
+        "sniffer": ["http", "tls", "dns", "quic"],
         "timeout": "100ms"
       },
       {
         "protocol": "dns",
         "action": "hijack-dns"
-      },
-      {
-        "ip_is_private": true,
-        "action": "route",
-        "outbound": "direct-out"
       },
       {
         "rule_set": [
