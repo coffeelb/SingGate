@@ -4,8 +4,9 @@
       {
         "tag": "main-dns",
         "detour": "main-out",
-        "type": "udp",
-        "server": "8.8.8.8"
+        "type": "https",
+        "server": "8.8.8.8",
+        "path": "/dns-query"
       },
       {
         "tag": "china-dns",
