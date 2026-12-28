@@ -39,54 +39,15 @@ const setLogLevel = rpc.declare({
 });
 
 const STATUS_CSS = `
-.singgate-conn-bar {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 10px 26px;
-	padding: 10px 14px 1rem;
-}
-.singgate-conn-item {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-}
-.singgate-conn-status {
-	padding: 2px 10px;
-	border-radius: 999px;
-	font-size: 12px;
-	font-weight: 600;
-}
-.singgate-conn-status.success { color: #15803d; background: rgba(22, 163, 74, .12); }
-.singgate-conn-status.danger { color: #b91c1c; background: rgba(220, 38, 38, .12); }
-.singgate-conn-status.muted { color: #6b7280; background: rgba(107, 114, 128, .12); }
-html[data-darkmode="true"] .singgate-conn-status.success { color: #4ade80; background: rgba(74, 222, 128, .15); }
-html[data-darkmode="true"] .singgate-conn-status.danger { color: #f87171; background: rgba(248, 113, 113, .15); }
-html[data-darkmode="true"] .singgate-conn-status.muted { color: #9ca3af; background: rgba(156, 163, 175, .15); }
-.singgate-log-header {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 8px;
-}
-.singgate-log-level-label {
-	font-size: 12px;
-	font-weight: normal;
-	color: #6b7280;
-}
-html[data-darkmode="true"] .singgate-log-level-label {
-	color: #9ca3af;
-}
-.singgate-log-error:empty {
-	display: none;
-}
-.singgate-log-view {
-	margin: 0;
-	padding: .5rem;
-	max-height: 280px;
-	overflow: auto;
-	word-break: break-all;
-}
+.singgate-conn-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 26px; padding: 10px 14px 1rem; }
+.singgate-conn-item, .singgate-log-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.singgate-conn-status { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: color-mix(in srgb, currentColor 13%, transparent); }
+.singgate-conn-status.success { color: #16a34a; }
+.singgate-conn-status.danger { color: #ef4444; }
+.singgate-conn-status.muted { opacity: .65; }
+.singgate-log-level-label { font-size: 12px; font-weight: normal; opacity: .7; }
+.singgate-log-error:empty { display: none; }
+.singgate-log-view { margin: 0; padding: .5rem; max-height: 280px; overflow: auto; word-break: break-all; }
 `;
 
 async function readLogFile(path) {
@@ -116,7 +77,7 @@ return view.extend({
 
 		const createLogPanel = (meta, extraActions, showRefreshHint = false) => {
 			let pending = null;
-			const errorEl = E('p', { 'class': 'singgate-log-error', 'role': 'status' });
+			const errorEl = E('p', { 'class': 'alert-message error singgate-log-error', 'role': 'status' });
 			const logEl = E('pre', { 'class': 'singgate-log-view' });
 
 			const renderText = (text, forceBottom) => {
@@ -196,6 +157,8 @@ return view.extend({
 				levelSelect.disabled = true;
 				try {
 					const res = await setLogLevel(nextLevel);
+					if (res?.saved)
+						savedLevel = res.level || nextLevel;
 					if (!res?.ok)
 						throw new Error([ res?.message ? _(res.message) : _('Unable to update log level.'), res?.detail ].filter(Boolean).join('\n'));
 					savedLevel = res.level || nextLevel;

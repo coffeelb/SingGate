@@ -27,7 +27,7 @@ permissions:
   contents: write
 
 env:
-  OPENWRT_VERSION: '25.12.6'
+  OPENWRT_VERSION: '25.12.7'
 
 jobs:
   build:
@@ -49,12 +49,9 @@ jobs:
           [ -n "$pkg_ver" ] || { echo "PKG_VERSION not found in sing-box/Makefile" >&2; exit 1; }
           [ -n "$pkg_rel" ] || { echo "PKG_RELEASE not found in sing-box/Makefile" >&2; exit 1; }
           version="${pkg_ver}-r${pkg_rel}"
-          release_tag="${{ inputs.release_tag }}"
-          [ -n "$release_tag" ] || release_tag="sing-box-openwrt"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "target=${{ matrix.target }}" >> "$GITHUB_OUTPUT"
           echo "arch=${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
           echo "asset=sing-box-${version}-${{ matrix.arch }}.apk" >> "$GITHUB_OUTPUT"
 
       - name: Install host prerequisites
@@ -161,17 +158,29 @@ jobs:
           name: sing-box-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.arch }}
           path: dist/*
 
+  publish:
+    needs: build
+    if: ${{ inputs.publish_release }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: Publish to GitHub Release
-        if: ${{ inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
-          ASSET: dist/${{ steps.meta.outputs.asset }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$ASSET" --clobber
+          shopt -s nullglob
+          release_tag="${INPUT_RELEASE_TAG:-sing-box-openwrt}"
+          assets=(dist/*.apk dist/*.sha256)
+          [ "${#assets[@]}" -gt 0 ] || { echo "No built artifacts found in dist/" >&2; exit 1; }
+          if gh release view "$release_tag" >/dev/null 2>&1; then
+            gh release upload "$release_tag" "${assets[@]}" --clobber
           else
-            gh release create "$RELEASE_TAG" "$ASSET" \
+            gh release create "$release_tag" "${assets[@]}" \
               --target "$GITHUB_SHA" \
               --title "sing-box · OpenWrt" \
               --notes "Prebuilt sing-box core packages for OpenWrt ${OPENWRT_VERSION}."

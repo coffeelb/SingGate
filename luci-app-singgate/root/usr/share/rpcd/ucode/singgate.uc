@@ -15,6 +15,7 @@ const cnBundled = '/usr/share/singgate/cn.nft';
 const template = '/usr/share/singgate/config.default.json';
 const maxSize = 48 * 1024;
 let saving = false;
+let updatingCn = false;
 
 function failure(message, detail) {
 	return { ok: false, message, detail };
@@ -218,11 +219,17 @@ function setLogLevel(request) {
 	if (index([ 'error', 'warn', 'info', 'debug' ], level) < 0)
 		return failure('Invalid log level.');
 
-	const uci = cursor();
+	const saveDir = '/tmp/.singgate-uci';
+	fs.mkdir(saveDir, 0o700);
+	const uci = cursor('/etc/config', saveDir);
 	uci.load('singgate');
 	uci.set('singgate', 'config', 'log_level', level);
-	if (!uci.commit('singgate'))
+	const ok = uci.commit('singgate');
+	fs.unlink(saveDir + '/singgate');
+	if (!ok)
 		return failure('Could not save log level.');
+
+	const restartErr = detail => ({ ok: false, message: 'Log level saved, but service restart failed.', detail, saved: true, level });
 
 	return bus.defer('service', 'list', { name: 'singgate' }, (code, state) => {
 		const running = code == 0 && !!state?.singgate?.instances?.main?.running;
@@ -233,9 +240,9 @@ function setLogLevel(request) {
 			const detail = trim((result?.stderr ?? '') + (result?.stdout ?? ''));
 			request.reply(result?.code == 0
 				? { ok: true, level, restarted: true }
-				: failure('Log level saved, but service restart failed.', substr(detail, 0, 4096)));
+				: restartErr(substr(detail, 0, 4096)));
 		}))
-			request.reply(failure('Log level saved, but service restart failed.'));
+			request.reply(restartErr());
 	}) ?? { ok: true, level, restarted: false };
 }
 
@@ -255,11 +262,16 @@ function connectionCheck(request) {
 }
 
 function updateCn(request) {
+	if (updatingCn)
+		return failure('A mainland China IP list update is already in progress. Please try again shortly.');
+
+	updatingCn = true;
 	return exec(init, [ 'update_cn' ], result => {
-		if (result?.code != 0)
+		updatingCn = false;
+		if (!result || result.code != 0)
 			return request.reply(failure('Could not update the mainland China IP list.', trim(result?.stderr ?? '')));
 		request.reply({ ok: true, unchanged: trim(result.stdout ?? '') == 'unchanged' });
-	}) ?? failure('Could not update the mainland China IP list.');
+	}) ?? ((updatingCn = false), failure('Could not update the mainland China IP list.'));
 }
 
 function serviceAction(request) {

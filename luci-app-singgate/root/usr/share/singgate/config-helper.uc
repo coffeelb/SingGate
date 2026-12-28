@@ -14,7 +14,7 @@ function fail(msg) {
 	exit(1);
 }
 
-// Strip JSONC comments (//, /* */, #) and trailing commas outside strings.
+// Strip JSONC comments (//, /* */) and trailing commas outside strings.
 function stripJsonc(text) {
 	text = replace(text, /^\xef\xbb\xbf/, '');
 	const len = length(text);
@@ -61,9 +61,9 @@ function stripJsonc(text) {
 			i++;
 			continue;
 		}
-		if (c == '#' || (c == '/' && substr(text, i + 1, 1) == '/')) {
+		if (c == '/' && substr(text, i + 1, 1) == '/') {
 			inLine = true;
-			i += (c == '#') ? 1 : 2;
+			i += 2;
 			continue;
 		}
 		if (c == '/' && substr(text, i + 1, 1) == '*') {
@@ -139,7 +139,7 @@ function loadConfig(path) {
 function parseIp4Cidr(s) {
 	if (type(s) != 'string')
 		return null;
-	const m = match(s, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(\/([0-9]{1,2}))?$/);
+	const m = match(s, /^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(\/(0|[1-9][0-9]?))?$/);
 	if (!m)
 		return null;
 	for (let i = 1; i <= 4; i++) {
@@ -340,7 +340,7 @@ function parsePortRange(tok, sep, forceRange) {
 	if (!m) return null;
 	const a = int(m[1]), b = (m[3] != null && m[3] != '') ? int(m[3]) : a;
 	if (a < 1 || b < 1 || a > 65535 || b > 65535 || a > b) return null;
-	return (forceRange || a != b) ? sprintf('%d%s%d', a, sep, b) : sprintf('%d', a);
+	return { a, b, text: (forceRange || a != b) ? sprintf('%d%s%d', a, sep, b) : sprintf('%d', a) };
 }
 
 function parseDurationMs(raw) {
@@ -475,12 +475,17 @@ function compileNode(node) {
 			password: '' + node.password,
 			tls: buildTls(node, true)
 		};
-		const hops = nonEmpty(node.server_ports)
+		const ranges = nonEmpty(node.server_ports)
 			? map(splitTokens(node.server_ports), tok =>
 				parsePortRange(tok, ':', true) || fail(label + ': invalid port hopping entry "' + tok + '".'))
 			: [];
-		if (length(hops)) {
-			ob.server_ports = unique(hops);
+		if (length(ranges)) {
+			const sorted = sort([ ...ranges ], (x, y) => (x.a - y.a) || (x.b - y.b));
+			for (let i = 1; i < length(sorted); i++) {
+				if (sorted[i].a <= sorted[i - 1].b)
+					fail(label + ': port hopping ranges overlap or contain duplicate ports (' + sorted[i - 1].text + ', ' + sorted[i].text + ').');
+			}
+			ob.server_ports = map(ranges, r => r.text);
 			if (nonEmpty(node.hop_interval)) {
 				const hi = trim('' + node.hop_interval);
 				const hiMs = parseDurationMs(hi);
@@ -513,8 +518,13 @@ function compileNode(node) {
 		if (!length(uuid))
 			fail(label + ': UUID is required.');
 		const ob = { type: 'vless', tag: 'main-out', server, server_port, uuid };
-		if (nonEmpty(node.flow))
+		const trType = lc(trim('' + (node.transport ?? 'tcp'))) || 'tcp';
+		const secType = lc(trim('' + (node.security ?? 'none'))) || 'none';
+		if (nonEmpty(node.flow)) {
+			if (trType != 'tcp' || (secType != 'tls' && secType != 'reality'))
+				fail(label + ': VLESS flow requires TCP transport with TLS or Reality.');
 			ob.flow = trim('' + node.flow);
+		}
 		if (nonEmpty(node.packet_encoding))
 			ob.packet_encoding = trim('' + node.packet_encoding);
 		const tr = buildTransport(node);
@@ -616,12 +626,13 @@ function compileNode(node) {
 	fail(label + ': unsupported protocol "' + t + '".');
 }
 
-function parseClientSets(uci, opts) {
+function parseClientSets(uci, opts, ov) {
 	const macs = [];
 	const ip4s = [];
 	const ip6s = [];
 	for (let opt in opts) {
-		for (let raw in splitTokens(uci.get('singgate', 'config', opt))) {
+		const rawVal = (ov != null && exists(ov, opt)) ? ov[opt] : uci.get('singgate', 'config', opt);
+		for (let raw in splitTokens(rawVal)) {
 			const item = lc(raw);
 			const v4 = parseIp4Cidr(item);
 			const v6 = v4 == null ? parseIp6Cidr(item) : null;
@@ -631,6 +642,8 @@ function parseClientSets(uci, opts) {
 				push(ip4s, v4);
 			else if (v6 != null)
 				push(ip6s, v6);
+			else
+				fail('Invalid access control entry "' + raw + '".');
 		}
 	}
 	return { macs: unique(macs), ip4s: unique(ip4s), ip6s: unique(ip6s) };
@@ -650,8 +663,8 @@ function hasLegacyDnsRules(rules) {
 	return false;
 }
 
-function injectRuntimeRules(cfg, uci, ipv6Support) {
-	const gcl = parseClientSets(uci, [ 'global_clients' ]);
+function injectRuntimeRules(cfg, uci, ipv6Support, ov) {
+	const gcl = parseClientSets(uci, [ 'global_clients' ], ov);
 	const gMacs = gcl.macs;
 	const gCidrs = [ ...gcl.ip4s, ...gcl.ip6s ];
 	const hasGlobal = length(gMacs) > 0 || length(gCidrs) > 0;
@@ -910,7 +923,7 @@ function cmdPrepare(src, dst, opts) {
 		});
 	}
 
-	injectRuntimeRules(cfg, uci, ipv6Support);
+	injectRuntimeRules(cfg, uci, ipv6Support, ov);
 
 	const serialized = sprintf('%.2J\n', cfg);
 	if (fs.writefile(dst, serialized) != length(serialized))
@@ -945,7 +958,7 @@ function cmdFirewall(src, dst) {
 
 	// Ports (single ports or start-end ranges)
 	const rawPorts = uci.get('singgate', 'config', 'ports') || trim(fs.readfile(DEFAULT_PORTS_FILE) || '');
-	const portList = unique(filter(map(splitTokens(rawPorts), p => parsePortRange(p, '-', false)), p => p != null));
+	const portList = unique(filter(map(splitTokens(rawPorts), p => parsePortRange(p, '-', false)?.text), p => p != null));
 	if (!length(portList))
 		fail('No valid proxy ports configured.');
 

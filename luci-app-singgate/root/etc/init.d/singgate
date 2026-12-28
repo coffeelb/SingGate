@@ -76,6 +76,7 @@ ensure_fw4_rules() {
 
 fail_start() {
 	log "$1"
+	printf '%s\n' "$1" >&2
 	restore_dnsmasq "$(dnsmasq_conf)"
 }
 
@@ -93,7 +94,7 @@ cleanup_tun() {
 }
 
 rollback_start() {
-	rm -f "$RUNTIME_CONFIG" "$RUN_DIR/singgate.nft" "$RUN_DIR/singgate.dnsmasq.tmp"
+	rm -f "$RUNTIME_CONFIG" "$RUN_DIR"/.singgate.json.* "$RUN_DIR/singgate.nft" "$RUN_DIR/singgate.dnsmasq.tmp"
 	clear_routing
 	[ "${PROXY_MODE:-}" != tun ] || cleanup_tun
 	fail_start "$1"
@@ -101,7 +102,8 @@ rollback_start() {
 
 update_cn() (
 	umask 077
-	local tmp_dir raw_srs decompiled staged current target_tmp=
+	local raw_srs decompiled staged current err
+	tmp_dir= target_tmp=
 	mkdir -p -m 0700 "$RUN_DIR" || return 1
 	if [ ! -x "$CORE" ]; then
 		log 'sing-box core was not found.'
@@ -109,13 +111,19 @@ update_cn() (
 		return 1
 	fi
 	tmp_dir="$(mktemp -d "$RUN_DIR/.cn-upd.XXXXXX")" || return 1
-	trap 'rm -rf "$tmp_dir"; [ -z "$target_tmp" ] || rm -f "$target_tmp"' EXIT
+	trap 'rm -rf ${tmp_dir:+"$tmp_dir"} ${target_tmp:+"$target_tmp"}' EXIT
+	trap 'exit 143' INT TERM
 	raw_srs="$tmp_dir/geoip-cn.srs"
 	decompiled="$tmp_dir/geoip-cn.json"
 	staged="$tmp_dir/cn.nft"
-	if ! uclient-fetch -q -T 15 -O "$raw_srs" "$CN_URL"; then
+	if ! uclient-fetch -T 15 -O "$raw_srs" "$CN_URL" 2>"$tmp_dir/fetch.err"; then
+		err="$(awk '{ sub(/.*\r/, "") } NF { l=$0 } END { print l }' "$tmp_dir/fetch.err" 2>/dev/null)"
 		log 'Could not download mainland China addresses.'
 		echo 'Could not download mainland China addresses.' >&2
+		if [ -n "$err" ]; then
+			log "$err"
+			printf '%s\n' "$err" >&2
+		fi
 		return 1
 	fi
 	if ! "$CORE" rule-set decompile "$raw_srs" -o "$decompiled" >/dev/null 2>&1; then
@@ -148,7 +156,7 @@ update_cn() (
 )
 
 start_service() {
-	local active_node src_config PROXY_MODE IPV6_ENABLE DNS_PORT dnsmasq_file
+	local active_node src_config tmp_config PROXY_MODE IPV6_ENABLE DNS_PORT dnsmasq_file err
 	config_load singgate
 	config_get active_node config active_node "disabled"
 	[ -n "$active_node" ] && [ "$active_node" != "disabled" ] || {
@@ -171,11 +179,14 @@ start_service() {
 		return 1
 	fi
 
-	if ! TUN_DEVICE="$TUN_DEVICE" CORE_MARK="$((CORE_MARK))" CORE_LOG_FILE="$CORE_LOG_FILE" \
-		ucode "$CONFIG_HELPER" prepare "$src_config" "$RUNTIME_CONFIG" 2>>"$LOG_FILE" ||
-		! chmod 0600 "$RUNTIME_CONFIG" ||
-		! "$CORE" check --disable-color -D "$WORKDIR" -c "$RUNTIME_CONFIG" >>"$LOG_FILE" 2>&1; then
-		rm -f "$RUNTIME_CONFIG"
+	tmp_config="$RUN_DIR/.singgate.json.$$"
+	if ! err="$(TUN_DEVICE="$TUN_DEVICE" CORE_MARK="$((CORE_MARK))" CORE_LOG_FILE="$CORE_LOG_FILE" \
+		ucode "$CONFIG_HELPER" prepare "$src_config" "$tmp_config" 2>&1)" ||
+		! chmod 0600 "$tmp_config" ||
+		! err="$("$CORE" check --disable-color -D "$WORKDIR" -c "$tmp_config" 2>&1)" ||
+		! mv -f "$tmp_config" "$RUNTIME_CONFIG"; then
+		rm -f "$tmp_config" "$RUNTIME_CONFIG"
+		[ -n "$err" ] && { log "$err"; printf '%s\n' "$err" >&2; }
 		fail_start 'Runtime configuration check failed. Review the error above or verify settings and nodes.'
 		return 1
 	fi
@@ -291,7 +302,7 @@ start_service() {
 }
 
 stop_service() {
-	rm -f "$RUNTIME_CONFIG" "$RUN_DIR/singgate.nft" "$RUN_DIR/singgate.dnsmasq.tmp"
+	rm -f "$RUNTIME_CONFIG" "$RUN_DIR"/.singgate.json.* "$RUN_DIR/singgate.nft" "$RUN_DIR/singgate.dnsmasq.tmp"
 	clear_routing
 	case "${action:-}" in
 		restart|reload) ;;
@@ -323,7 +334,7 @@ reload_service() {
 	else
 		stop
 		start
-		[ "$was_running" = 1 ] && log 'Service stopped.'
+		[ "$was_running" = 1 ] && log 'Service stopped.' || true
 	fi
 }
 

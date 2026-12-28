@@ -620,3 +620,48 @@ msgstr "无效的时长格式（例如 30s、1m30s）。"
 
 msgid "Hop interval must be at least 5s."
 msgstr "跳跃间隔不能小于 5 秒（5s）。"
+
+msgid "minimal LuCI app for sing-box"
+msgstr "极简 sing-box LuCI 应用"
+
+msgid "Access secret cannot be empty when the dashboard is enabled."
+msgstr "启用控制面板时访问密钥不能为空。"
+
+msgid "Port hopping ranges must not overlap or repeat ports."
+msgstr "端口跳跃范围不能重叠或包含重复端口。"
+
+msgid "Saved, but the service failed to apply:"
+msgstr "已保存，但服务应用失败："
+
+msgid "Saved and started SingGate."
+msgstr "已保存并启动 SingGate。"
+
+msgid "A mainland China IP list update is already in progress. Please try again shortly."
+msgstr "中国大陆 IP 列表正在更新，请稍后再试。"
+
+msgid "No valid proxy ports configured."
+msgstr "未配置有效的代理端口。"
+
+msgid "No valid LAN listen interface found."
+msgstr "未找到有效的 LAN 监听接口。"
+
+msgid "Could not write nftables rules."
+msgstr "无法写入 nftables 规则。"
+
+msgid "Could not read decompiled rule-set JSON."
+msgstr "无法读取反编译后的规则集 JSON。"
+
+msgid "Invalid decompiled rule-set JSON."
+msgstr "反编译后的规则集 JSON 无效。"
+
+msgid "Decompiled rule-set has no rules array."
+msgstr "反编译后的规则集缺少 rules 数组。"
+
+msgid "Invalid CIDR entry in rule-set."
+msgstr "规则集中存在无效的 CIDR 条目。"
+
+msgid "Rule-set is missing IPv4 or IPv6 ranges."
+msgstr "规则集缺少 IPv4 或 IPv6 地址段。"
+
+msgid "Could not write cn.nft."
+msgstr "无法写入 cn.nft。"

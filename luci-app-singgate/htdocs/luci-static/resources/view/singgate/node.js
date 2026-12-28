@@ -42,7 +42,55 @@ const UTLS_FPS = [ 'chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360
 
 function rpcError(res, fallback) {
 	const detail = typeof res?.detail === 'string' ? res.detail.trim() : '';
-	return [ res?.message ? _(res.message) : fallback, detail ? _(detail) : '' ].filter(Boolean).join('\n');
+	const lines = detail ? detail.split('\n').map(l => _(l)) : [];
+	return [ res?.message ? _(res.message) : fallback, ...lines ].filter(Boolean).join('\n');
+}
+
+function stripJsonc(text) {
+	text = String(text || '').replace(/^\ufeff/, '');
+	let out = '', inStr = false, escaped = false, inLine = false, inBlock = false;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i], next = text[i + 1];
+		if (inLine) { if (c === '\n') { inLine = false; out += c; } continue; }
+		if (inBlock) { if (c === '*' && next === '/') { inBlock = false; i++; } continue; }
+		if (inStr) {
+			out += c;
+			if (escaped) escaped = false;
+			else if (c === '\\') escaped = true;
+			else if (c === '"') inStr = false;
+			continue;
+		}
+		if (c === '"') { inStr = true; out += c; continue; }
+		if (c === '/' && next === '/') { inLine = true; i++; continue; }
+		if (c === '/' && next === '*') { inBlock = true; i++; continue; }
+		out += c;
+	}
+	if (inBlock) throw new Error(_('Unterminated block comment in JSON configuration.'));
+	let res = '';
+	inStr = false; escaped = false;
+	for (let j = 0; j < out.length; j++) {
+		const c = out[j];
+		if (inStr) {
+			res += c;
+			if (escaped) escaped = false;
+			else if (c === '\\') escaped = true;
+			else if (c === '"') inStr = false;
+			continue;
+		}
+		if (c === '"') { inStr = true; res += c; continue; }
+		if (c === ',') {
+			let k = j + 1;
+			while (k < out.length && /[ \t\r\n]/.test(out[k])) k++;
+			if (out[k] === '}' || out[k] === ']') continue;
+		}
+		res += c;
+	}
+	return res;
+}
+
+function parseJsonc(text) {
+	try { return JSON.parse(text); }
+	catch (e) { return JSON.parse(stripJsonc(text)); }
 }
 
 function decodeBase64Utf8(str) {
@@ -284,7 +332,7 @@ function nodeSummary(sec) {
 	const t = (sec?.type || '').toLowerCase();
 	if (t === 'raw') {
 		try {
-			const obj = JSON.parse(String(sec?.raw_json || ''));
+			const obj = parseJsonc(String(sec?.raw_json || ''));
 			if (!obj || typeof obj !== 'object')
 				return { endpoint: '—', summary: 'raw' };
 			const p = Array.isArray(obj.peers) ? obj.peers[0] : null;
@@ -420,6 +468,7 @@ return view.extend({
 			const opt = desc ? s.option(cls, name, title, desc) : s.option(cls, name, title);
 			if (cfg?.modalonly !== undefined) opt.modalonly = cfg.modalonly;
 			if (cfg?.rmempty !== undefined) opt.rmempty = cfg.rmempty;
+			if (cfg?.retain !== undefined) opt.retain = cfg.retain;
 			if (cfg?.optional !== undefined) opt.optional = cfg.optional;
 			if (cfg?.default !== undefined) opt.default = cfg.default;
 			if (cfg?.datatype) opt.datatype = cfg.datatype;
@@ -481,18 +530,21 @@ return view.extend({
 		});
 
 		addOpt(form.Value, 'password', _('Password'), null, {
-			modalonly: true, password: true, ucioption: 'password', rmempty: false,
+			modalonly: true, password: true, ucioption: 'password', rmempty: false, retain: true,
 			depends: [[ 'type', /^(hysteria2|trojan|shadowsocks|anytls)$/ ]]
 		});
 		addOpt(form.Value, 'password_opt', _('Password'), null, {
-			modalonly: true, password: true, ucioption: 'password', optional: true,
+			modalonly: true, password: true, ucioption: 'password', optional: true, retain: true,
 			depends: [[ 'type', /^(tuic|socks|http)$/ ]]
 		});
 
 		addOpt(form.ListValue, 'flow', _('Flow'), null, {
 			modalonly: true, default: '',
 			values: [[ '', _('None') ], [ 'xtls-rprx-vision', 'xtls-rprx-vision' ]],
-			depends: [[ 'type', 'vless' ]]
+			depends: [
+				{ 'type': 'vless', 'transport': 'tcp', 'security': 'tls' },
+				{ 'type': 'vless', 'transport': 'tcp', 'security': 'reality' }
+			]
 		});
 		addOpt(form.ListValue, 'packet_encoding', _('Packet encoding'), null, {
 			modalonly: true, default: '',
@@ -516,11 +568,18 @@ return view.extend({
 			const tokens = text.split(/[\s,]+/).filter(Boolean);
 			if (!tokens.length)
 				return _('Invalid port hopping range: %s (expected 1-65535 or start:end).').format(text);
+			const ranges = [];
 			for (const tok of tokens) {
 				const m = tok.match(/^([0-9]+)(?:[:\-]([0-9]+))?$/);
 				const a = m ? Number(m[1]) : 0, b = m ? (m[2] != null ? Number(m[2]) : a) : 0;
 				if (!m || a < 1 || b < 1 || a > 65535 || b > 65535 || a > b)
 					return _('Invalid port hopping range: %s (expected 1-65535 or start:end).').format(tok);
+				ranges.push({ a, b });
+			}
+			ranges.sort((x, y) => (x.a - y.a) || (x.b - y.b));
+			for (let i = 1; i < ranges.length; i++) {
+				if (ranges[i].a <= ranges[i - 1].b)
+					return _('Port hopping ranges must not overlap or repeat ports.');
 			}
 			return true;
 		};
@@ -594,12 +653,12 @@ return view.extend({
 		});
 
 		addOpt(form.ListValue, 'security', _('Transport security'), null, {
-			modalonly: true, ucioption: 'security', default: 'tls',
+			modalonly: true, ucioption: 'security', default: 'tls', retain: true,
 			values: [[ 'none', _('None') ], [ 'tls', 'TLS' ], [ 'reality', 'Reality' ]],
 			depends: [[ 'type', 'vless' ]]
 		});
 		addOpt(form.ListValue, 'security_trojan', _('Transport security'), null, {
-			modalonly: true, ucioption: 'security', default: 'tls',
+			modalonly: true, ucioption: 'security', default: 'tls', retain: true,
 			values: [[ 'tls', 'TLS' ], [ 'none', _('None') ]],
 			depends: [[ 'type', 'trojan' ]]
 		});
@@ -676,7 +735,7 @@ return view.extend({
 			const raw = String(value || '').trim();
 			if (!raw) return true;
 			let obj;
-			try { obj = JSON.parse(raw); }
+			try { obj = parseJsonc(raw); }
 			catch (e) { return _('Invalid JSON: %s').format(e.message); }
 			if (!obj || typeof obj !== 'object' || Array.isArray(obj) || typeof obj.type !== 'string' || !obj.type.trim())
 				return _('JSON must be an object with a valid "type" field.');
@@ -702,7 +761,7 @@ return view.extend({
 			}
 			for (const ch of ((await uci.changes())?.singgate || [])) {
 				const sid = ch?.[1];
-				if (sid && allNodes[sid] && !targets.includes(sid))
+				if (sid && ch[0] !== 'order' && allNodes[sid] && !targets.includes(sid))
 					targets.push(sid);
 			}
 

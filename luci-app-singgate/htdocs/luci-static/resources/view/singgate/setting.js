@@ -23,17 +23,12 @@ const checkNodes = rpc.declare({ object: 'singgate', method: 'check_nodes', para
 
 const STATUS_CSS = `
 .singgate-status-bar { display: flex; flex-wrap: wrap; gap: 8px 40px; padding: 10px 0; }
-.singgate-status-bar .k { font-size: 12px; color: #6b7280; }
+.singgate-status-bar .k { font-size: 12px; opacity: .65; }
 .singgate-status-bar .v { font-size: 14px; font-weight: bold; margin-top: 2px; }
-html[data-darkmode="true"] .singgate-status-bar .k,
-html[data-darkmode="true"] .singgate-text.muted { color: #9ca3af; }
-.singgate-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-.singgate-dot.success { background: #16a34a; }
-.singgate-dot.danger { background: #dc2626; }
-.singgate-dot.muted { background: #9ca3af; }
-.singgate-text.success { color: #16a34a; }
-.singgate-text.danger { color: #dc2626; }
-.singgate-text.muted { color: #6b7280; }
+.singgate-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: currentColor; }
+.singgate-ok { color: #16a34a; }
+.singgate-err { color: #dc2626; }
+.singgate-muted { opacity: .6; }
 `;
 
 function formatMtime(epoch) {
@@ -52,11 +47,12 @@ function shortVersion(raw) {
 
 function rpcError(res, fallback) {
 	const detail = typeof res?.detail === 'string' ? res.detail.trim() : '';
-	return [ res?.message ? _(res.message) : fallback, detail ? _(detail) : '' ].filter(Boolean).join('\n');
+	const lines = detail ? detail.split('\n').map(l => _(l)) : [];
+	return [ res?.message ? _(res.message) : fallback, ...lines ].filter(Boolean).join('\n');
 }
 
 function parseIp4Cidr(s) {
-	const m = s.match(/^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?:\/([0-9]{1,2}))?$/);
+	const m = s.match(/^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(?:\/(0|[1-9][0-9]?))?$/);
 	if (!m)
 		return null;
 	for (let i = 1; i <= 4; i++)
@@ -91,6 +87,15 @@ function parseIp6Cidr(s) {
 	if ((halves.length === 1 && groups !== 8) || (halves.length === 2 && groups >= 8))
 		return null;
 	return (pref != null ? addr + '/' + pref : addr + '/128').toLowerCase();
+}
+
+function expandIp6Key(cidr) {
+	const [ addr = '', pref = '128' ] = cidr.toLowerCase().split('/');
+	const halves = addr.split('::');
+	const left = halves[0] ? halves[0].split(':') : [];
+	const right = halves.length > 1 && halves[1] ? halves[1].split(':') : [];
+	const full = [ ...left, ...Array(8 - left.length - right.length).fill('0'), ...right ];
+	return full.map(g => g.padStart(4, '0')).join(':') + '/' + String(+pref);
 }
 
 function filterRouterHosts(hosts, devices) {
@@ -137,6 +142,9 @@ return view.extend({
 				dom.content(cnStateEl, text);
 		};
 
+		const badge = (cls, text, dot = true) => E('span', { 'class': cls },
+			dot ? [ E('span', { 'class': 'singgate-dot' }), text ] : text);
+
 		const statusItem = (label, valEl) => E('div', {}, [
 			E('div', { 'class': 'k' }, label),
 			valEl
@@ -144,24 +152,16 @@ return view.extend({
 
 		const renderStatus = (st) => {
 			if (st == null) {
-				dom.content(barStateEl, [
-					E('span', { 'class': 'singgate-dot muted' }),
-					E('span', { 'class': 'singgate-text muted' }, _('Unknown'))
-				]);
+				dom.content(barStateEl, badge('singgate-muted', _('Unknown')));
 				dom.content(barPanelEl, '—');
 				dom.content(barCnEl, '—');
 				setCnState('—');
 				return;
 			}
-			const cls = st.running ? 'success' : 'danger';
-			const text = st.running ? _('Running') : _('Stopped');
-			dom.content(barStateEl, [
-				E('span', { 'class': 'singgate-dot ' + cls }),
-				E('span', { 'class': 'singgate-text ' + cls }, text)
-			]);
+			dom.content(barStateEl, badge(st.running ? 'singgate-ok' : 'singgate-err', st.running ? _('Running') : _('Stopped')));
 			dom.content(barPanelEl, st.panel_enabled
 				? _('Enabled')
-				: E('span', { 'class': 'singgate-text muted' }, _('Disabled')));
+				: badge('singgate-muted', _('Disabled'), false));
 			const cnTime = st.cn_cached && st.cn_mtime ? formatMtime(st.cn_mtime) : '';
 			const bundledLabel = st.cn_bundled_date
 				? '%s · %s'.format(_('Bundled'), st.cn_bundled_date)
@@ -206,7 +206,7 @@ return view.extend({
 			return E('div', { 'style': 'display:flex; align-items:center; gap:.75em; flex-wrap:wrap' }, [ cnUpdateBtn, cnStateEl ]);
 		};
 
-		const m = new form.Map('singgate', 'SingGate', 'minimal LuCI app for sing-box');
+		const m = new form.Map('singgate', 'SingGate', _('minimal LuCI app for sing-box'));
 		const statusSection = E('div', { 'class': 'cbi-section' }, [
 			E('style', [ STATUS_CSS ]),
 			E('div', { 'class': 'cbi-section-node' }, [
@@ -270,7 +270,8 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.taboption('general', form.Value, 'panel_port', _('Listen port'));
-		o.datatype = 'port';
+		o.datatype = 'range(1,65535)';
+		o.default = '9091';
 		o.placeholder = '9091';
 		o.rmempty = false;
 		o.retain = true;
@@ -281,6 +282,13 @@ return view.extend({
 		o.password = true;
 		o.retain = true;
 		o.depends('panel_enabled', '1');
+		o.validate = function(section_id, value) {
+			if (!section_id || this.section.formvalue(section_id, 'panel_enabled') !== '1')
+				return true;
+			if (!String(value || '').trim())
+				return _('Access secret cannot be empty when the dashboard is enabled.');
+			return true;
+		};
 
 		o = s.taboption('general', form.Button, '_open_panel', _('Web UI'));
 		o.inputstyle = 'action';
@@ -288,7 +296,9 @@ return view.extend({
 		o.depends('panel_enabled', '1');
 		o.onclick = function(ev, section_id) {
 			const port = (this.section.formvalue(section_id, 'panel_port') || '9091').trim();
-			window.open('http://' + location.hostname + ':' + port + '/dashboard/');
+			const host = location.hostname.includes(':') && !location.hostname.startsWith('[')
+				? '[' + location.hostname + ']' : location.hostname;
+			window.open('http://' + host + ':' + port + '/dashboard/', '_blank', 'noopener,noreferrer');
 		};
 
 		o = s.taboption('general', form.Flag, 'ipv6_support', _('IPv6 support'),
@@ -312,14 +322,30 @@ return view.extend({
 			const dev = iface?.l3_device || iface?.device;
 			const name = iface?.interface || '';
 			if (!dev || seenDevs.has(dev) || dev === 'lo' || dev === 'singgate0' || dev === 'mimogate0' ||
-			    name === 'loopback' || /^wan/i.test(name) ||
-			    (iface?.route || []).some(r => r?.mask === 0))
+			    name === 'loopback')
+				continue;
+			const isLan = /^lan/i.test(name);
+			const isWan = /^wan/i.test(name) || (iface?.route || []).some(r => r?.mask === 0);
+			if (isWan && !isLan)
 				continue;
 			seenDevs.add(dev);
 			const label = name ? '%s (%s)'.format(dev, name) : dev;
 			if (name === 'lan')
 				o.default = dev;
 			o.value(dev, label);
+		}
+		if (!seenDevs.size) {
+			seenDevs.add('br-lan');
+			o.value('br-lan', 'br-lan (lan)');
+			o.default = 'br-lan';
+		}
+		const savedLan = uci.get('singgate', 'config', 'listen_interfaces');
+		for (const raw of Array.isArray(savedLan) ? savedLan : (savedLan ? String(savedLan).split(/[\s,]+/) : [])) {
+			const dev = String(raw || '').trim();
+			if (dev && !seenDevs.has(dev)) {
+				seenDevs.add(dev);
+				o.value(dev, dev);
+			}
 		}
 		o.optional = false;
 		o.rmempty = false;
@@ -358,7 +384,13 @@ return view.extend({
 		this.handleSave = (ev) => {
 			if (s.formvalue('config', 'acl_mode') === 'bypass') {
 				const arr = (f) => { const v = s.formvalue('config', f); return Array.isArray(v) ? v : v ? [v] : []; };
-				const norm = (v) => { const t = String(v || '').trim(); return parseIp4Cidr(t) || parseIp6Cidr(t) || t.toLowerCase(); };
+				const norm = (v) => {
+					const t = String(v || '').trim();
+					const v4 = parseIp4Cidr(t);
+					if (v4) return v4;
+					const v6 = parseIp6Cidr(t);
+					return v6 ? expandIp6Key(v6) : t.toLowerCase();
+				};
 				const blocked = new Set([ ...arr('acl_mac'), ...arr('acl_ipv4'), ...arr('acl_ipv6') ].map(norm).filter(Boolean));
 				const conflict = arr('global_clients').find((v) => blocked.has(norm(v)));
 				if (conflict)
@@ -376,6 +408,7 @@ return view.extend({
 						panel_enabled: uci.get('singgate', 'config', 'panel_enabled') || '0',
 						panel_port: uci.get('singgate', 'config', 'panel_port') || '9091',
 						panel_secret: uci.get('singgate', 'config', 'panel_secret') || '',
+						global_clients: uci.get('singgate', 'config', 'global_clients') || [],
 						node: nodeSec
 					});
 					const chk = await checkNodes(payload);

@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 env:
-  OPENWRT_VERSION: '25.12.6'
+  OPENWRT_VERSION: '25.12.7'
   OPENWRT_TARGET: 'mediatek/filogic'
 
 jobs:
@@ -31,12 +31,15 @@ jobs:
 
       - name: Resolve package version and tag
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           pkg_ver=$(sed -n 's/^PKG_VERSION:=//p' luci-app-singgate/Makefile)
           pkg_rel=$(sed -n 's/^PKG_RELEASE:=//p' luci-app-singgate/Makefile)
           version="${pkg_ver}-r${pkg_rel}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            tag="${{ inputs.tag }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
             [ -n "$tag" ] || tag="v${version}"
           else
             tag="${GITHUB_REF_NAME}"
@@ -47,7 +50,7 @@ jobs:
       - name: Install host prerequisites
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends zstd gawk gettext file
+          sudo apt-get install -y --no-install-recommends zstd gawk gettext file jq
 
       - name: Validate package files
         run: |
@@ -81,10 +84,10 @@ jobs:
           cd "${{ steps.sdk.outputs.dir }}"
           ./scripts/feeds update luci
           ./scripts/feeds install luci-base
-          ln -s "${GITHUB_WORKSPACE}/luci-app-singgate" package/luci-app-singgate
+          ln -sfn "${GITHUB_WORKSPACE}/luci-app-singgate" package/luci-app-singgate
           make defconfig
           make package/feeds/luci/luci-base/host/compile -j"$(nproc)" V=s
-          make -C package/luci-app-singgate TOPDIR="$PWD" \
+          make -r -C package/luci-app-singgate TOPDIR="$PWD" \
             CONFIG_PACKAGE_luci-app-singgate=m \
             CONFIG_PACKAGE_luci-i18n-singgate-zh-cn=m \
             compile V=s
@@ -94,6 +97,12 @@ jobs:
             -name "luci-app-singgate-${{ steps.meta.outputs.version }}.apk" -o \
             -name "luci-i18n-singgate-zh-cn-${{ steps.meta.outputs.version }}.apk" \
           \) -exec cp -v {} "${GITHUB_WORKSPACE}/dist/" \;
+          [ "$(ls -1 "${GITHUB_WORKSPACE}/dist"/*.apk 2>/dev/null | wc -l)" -eq 2 ] || { echo "Expected 2 APKs in dist/" >&2; ls -la "${GITHUB_WORKSPACE}/dist"; exit 1; }
+
+          for apk in "${GITHUB_WORKSPACE}/dist"/*.apk; do
+            echo "=== adbdump $(basename "$apk") ==="
+            staging_dir/host/bin/apk adbdump "$apk" | head -n 35
+          done
 
           cd "${GITHUB_WORKSPACE}/dist"
           sha256sum "luci-app-singgate-${{ steps.meta.outputs.version }}.apk" \

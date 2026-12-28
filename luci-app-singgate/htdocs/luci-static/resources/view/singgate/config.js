@@ -36,7 +36,8 @@ function editorText(value) {
 
 function errorText(result) {
 	const detail = typeof result?.detail === 'string' ? result.detail.trim() : '';
-	return [ result?.message ? _(result.message) : _('Request failed.'), detail ? _(detail) : '' ].filter(Boolean).join('\n');
+	const lines = detail ? detail.split('\n').map(l => _(l)) : [];
+	return [ result?.message ? _(result.message) : _('Request failed.'), ...lines ].filter(Boolean).join('\n');
 }
 
 return view.extend({
@@ -133,11 +134,12 @@ return view.extend({
 				return;
 			}
 
+			let action = null;
 			try {
 				const st = await getStatus();
 				if (!st?.ok)
 					throw new Error(errorText(st));
-				const action = (st.running || st.pid) ? 'restart'
+				action = (st.running || st.pid) ? 'restart'
 					: st.enabled ? 'start' : null;
 				if (action) {
 					const actionRes = await serviceAction(action);
@@ -146,10 +148,14 @@ return view.extend({
 				}
 			}
 			catch (e) {
-				throw new Error(_('Saved, but the service failed to restart:') + '\n' + e.message);
+				throw new Error(_('Saved, but the service failed to apply:') + '\n' + e.message);
 			}
 
-			showResult(true, _('Configuration changes applied.'));
+			const msgs = {
+				start: _('Saved and started SingGate.'),
+				restart: _('Configuration changes applied.')
+			};
+			showResult(true, msgs[action] || _('Contents have been saved.'));
 		});
 
 		const reset = () => {
