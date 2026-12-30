@@ -206,7 +206,7 @@ return view.extend({
 			return E('div', { 'style': 'display:flex; align-items:center; gap:.75em; flex-wrap:wrap' }, [ cnUpdateBtn, cnStateEl ]);
 		};
 
-		const m = new form.Map('singgate', 'SingGate', _('minimal LuCI app for sing-box'));
+		const m = new form.Map('singgate', 'SingGate', 'minimal LuCI app for sing-box');
 		const statusSection = E('div', { 'class': 'cbi-section' }, [
 			E('style', [ STATUS_CSS ]),
 			E('div', { 'class': 'cbi-section-node' }, [
