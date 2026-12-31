@@ -241,7 +241,7 @@ return view.extend({
 			_('Select transparent proxy inbound mode.'));
 		o.value('tproxy', 'TProxy');
 		o.value('tun', 'TUN');
-		o.default = 'tproxy';
+		o.default = 'tun';
 		o.rmempty = false;
 
 		const parsePortSpec = p => {
@@ -403,7 +403,7 @@ return view.extend({
 					if (!nodeSec || nodeSec['.type'] !== 'node')
 						throw new Error(_('Selected active node does not exist.'));
 					const payload = JSON.stringify({
-						inbound_mode: uci.get('singgate', 'config', 'inbound_mode') || 'tproxy',
+						inbound_mode: uci.get('singgate', 'config', 'inbound_mode') || 'tun',
 						ipv6_support: uci.get('singgate', 'config', 'ipv6_support') ?? '1',
 						panel_enabled: uci.get('singgate', 'config', 'panel_enabled') || '0',
 						panel_port: uci.get('singgate', 'config', 'panel_port') || '9091',

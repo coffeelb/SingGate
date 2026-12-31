@@ -825,7 +825,7 @@ function cmdPrepare(src, dst, opts) {
 		push(cfg.outbounds, builtNode.data);
 	}
 
-	const inboundMode = lc(trim('' + cfgOpt('inbound_mode', 'tproxy')));
+	const inboundMode = lc(trim('' + cfgOpt('inbound_mode', 'tun')));
 	if (inboundMode != 'tproxy' && inboundMode != 'tun')
 		fail('Inbound mode must be "tproxy" or "tun".');
 

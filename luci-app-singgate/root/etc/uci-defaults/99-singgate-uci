@@ -7,7 +7,7 @@ if [ "$(uci -q get singgate.main)" = "singgate" ]; then
 fi
 
 uci -q get singgate.config.active_node >/dev/null || uci -q set singgate.config.active_node='disabled'
-uci -q get singgate.config.inbound_mode >/dev/null || uci -q set singgate.config.inbound_mode='tproxy'
+uci -q get singgate.config.inbound_mode >/dev/null || uci -q set singgate.config.inbound_mode='tun'
 uci -q get singgate.config.log_level >/dev/null || uci -q set singgate.config.log_level='warn'
 uci -q get singgate.config.ports >/dev/null || uci -q set singgate.config.ports='53, 80, 443, 853, 3478, 3479, 5222, 5349, 8443, 19302, 19305'
 uci -q get singgate.config.panel_enabled >/dev/null || uci -q set singgate.config.panel_enabled='0'
